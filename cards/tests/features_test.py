@@ -388,6 +388,7 @@ def main():
         check(style == ['none', 'rgb(255, 241, 184)'], 'with reduced motion it stays highlighted without fading (%s)' % style)
         calm.close()
 
+        open_board()
         page.click('.w2p-cards-toolbar button:has-text("Board settings")')
         check(page.locator('.w2p-cards-dialog input[aria-label="Highlight new cards"]').is_checked()
               and page.locator('.w2p-cards-dialog input[aria-label="Fade over (seconds)"]').input_value() == '60', 'the dialog shows the highlight settings')

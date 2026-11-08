@@ -34,6 +34,13 @@ web2project has always been good at structured plans but weak at fast, visual da
   on the 1st of each month. See [Repeating cards](#repeating-cards).
 - **Soft WIP limits** per board: a column header turns amber at its limit
   and red above it. Moves are never blocked.
+- **Links and Markdown** in descriptions and comments: web and email
+  addresses are clickable on every board, and a board can turn on Markdown.
+  See [Links and Markdown](#links-and-markdown).
+- **Card aging**, like Trello's power-up: cards nobody has worked on fade,
+  or yellow and tear in Pirate style. See [Card aging](#card-aging).
+- **New-card highlight**: a new card starts in a color and fades to normal
+  over a minute. See [New-card highlight](#new-card-highlight).
 - **Cards tab** on the project view (a compact board) and on the task view
   (the task's cards, plus its sub-tasks' cards marked "via sub-task").
 - **Activity log** (`card_activity`) of every change, kept with the card.
@@ -111,7 +118,8 @@ user can't see.
   status "counts as" not started, started or closed. A status that still has
   cards can't be removed.
 - **Board settings** are per project: which status columns are shown, soft
-  WIP limits, and which fields cards show.
+  WIP limits, which fields cards show, and three options, each on its own:
+  links or Markdown in text, card aging, and the new-card highlight.
 - **Default board settings** (administrators, from the all projects board's
   **Default settings** button) are what the all projects board uses, and
   what every project uses until it saves settings of its own. Once a project
@@ -121,6 +129,58 @@ user can't see.
   card's id. They are display only; everything links by id, so a key keeps
   working after the project's short name changes or the card moves to
   another project (the number never changes).
+
+## Links and Markdown
+
+**Board settings → Links in descriptions and comments** decides how the
+card drawer shows descriptions and comments:
+
+- **Off**: the text as typed, as before 0.5.0.
+- **Links only** (the default): the text as typed, with `http://`,
+  `https://`, `www.` and email addresses made clickable.
+- **Markdown**: bold, italic, strikethrough, code, lists, quotes, headings
+  and `[text](https://…)` links.
+
+Only http, https and mailto links are made: `javascript:` and `data:` links,
+raw HTML, images and tables show as text, and card keys like `CedarLane-42`
+stay plain. Links open in a new tab. The text is stored exactly as typed,
+so changing the setting never changes a card. With links or Markdown on,
+the description shows rendered until you click it (not on a link) or press
+Enter on it; leaving the box saves, Escape puts it back.
+
+## Card aging
+
+With **Board settings → Card aging** on, a card nobody has worked on for N
+days (7 by default) starts to look old, more so at 2N and 4N days:
+
+| Days without activity | Regular | Pirate |
+| --- | --- | --- |
+| N (7) | 80% opacity | parchment tint |
+| 2N (14) | 60% opacity | darker yellow, torn bottom edge |
+| 4N (28) | 40% opacity | deep yellow, torn edge, cracks |
+
+A faded card shows in full while you point at it, focus it or open it, and
+its tooltip says how long it's been ("No activity for 16 days").
+
+- **Activity** is anything a person does that the card's activity log
+  records: changing a field or the status, a comment, a tag, a dependency,
+  a subcard, a copy or a move. Activity on a subcard, at any depth, counts
+  for its parent and every card above it. Reordering a card in its column,
+  opening it, and system entries (the nightly sweep) don't count.
+- **Evergreen** cards (a checkbox in the drawer) and cards in closed
+  statuses (like Done) never age.
+- The drawer shows the card's last activity, and the toolbar gets an
+  **Aging only** filter.
+
+## New-card highlight
+
+With **Board settings → New cards** on, a card made in the last N seconds
+(60 by default, 10 to 600) starts in yellow, blue or green with a strip down
+its left edge, and fades to normal. That includes quick adds, subcards,
+copies and repeats. The board doesn't refresh on its own, so others see a
+new card when their board next loads, partway through its fade. With the
+browser set to reduce motion, the card keeps the color and drops it when
+the time is up.
 
 ## Copying cards
 
@@ -261,16 +321,19 @@ includes/                 CardStore (writes), CardBoard (reads), CardAccess
                           CardSchedules (repeating cards), CardRank,
                           CardActivity, CardTags, CardStatuses, CardSettings,
                           CardJson, CardView
-assets/                   board.js, board.css, vendor/Sortable.min.js
+assets/                   board.js, board.css, vendor/Sortable.min.js,
+                          vendor/markdown-it.min.js
 tests/                    rank_test.php, schedule_test.php, api_test.py,
                           allview_test.py, move_test.py, ui_test.py,
-                          schedule_run_test.py, sweep_test.py
+                          features_test.py, schedule_run_test.py,
+                          sweep_test.py
 ```
 
-The board is plain JavaScript (no build step) plus SortableJS. It posts to
-`do_card_json.php` with the session's form token; every change answers with
-the refreshed board, which is rendered again. Card text is always inserted
-as text, never as HTML. Changes carry the card's version, and a stale change
+The board is plain JavaScript (no build step) plus SortableJS and
+markdown-it. It posts to `do_card_json.php` with the session's form token;
+every change answers with the refreshed board, which is rendered again.
+Card text is always inserted as text, never as HTML, except Markdown, which
+markdown-it renders with raw HTML, images and unsafe links turned off. Changes carry the card's version, and a stale change
 gets a 409 with the current board.
 
 Card order uses fractional ranks (`includes/CardRank.php`): a drop writes
@@ -291,6 +354,7 @@ python3 tests/api_test.py
 W2P_DIR=/path/to/web2project python3 tests/allview_test.py   # after api_test.py
 W2P_DIR=/path/to/web2project python3 tests/move_test.py
 python3 tests/ui_test.py --shots /tmp/shots
+W2P_DIR=/path/to/web2project python3 tests/features_test.py   # links, aging, highlight
 W2P_DIR=/path/to/web2project python3 tests/schedule_run_test.py
 W2P_DIR=/path/to/web2project python3 tests/sweep_test.py   # run last: it moves and deletes demo tasks
 ```
@@ -303,7 +367,8 @@ W2P_DIR=/path/to/web2project python3 tests/sweep_test.py   # run last: it moves 
 - Tags are module-local (`card_tags`) until core tagging
   (web2project/web2project#529); the JSON helper is module-local until
   web2project/web2project#528.
-- Markdown in descriptions and comments (modules-cards #2).
+- File attachments on cards.
+- Boards refreshing on their own.
 - Dragging with the keyboard; the drawer's Status menu moves a card without
   a mouse.
 - Long Done columns are not paged.
@@ -315,6 +380,11 @@ W2P_DIR=/path/to/web2project python3 tests/sweep_test.py   # run last: it moves 
 Copy the new `cards/` folder over the installed one (or `git pull` a
 linked install), then **System Admin → View Modules → upgrade** on Cards.
 
+- 0.5.0 adds `cards.card_touched` (last activity, filled in from each
+  card's activity log and its subcards') and `cards.card_evergreen`. After
+  the upgrade every board shows links in descriptions and comments;
+  Markdown, card aging and the new-card highlight are off until a board
+  turns them on.
 - 0.4.2 (repeat dialog title, calendar feed titles without the card key)
   has no database changes.
 - 0.4.1 (Move to another project) has no database changes; the upgrade
@@ -330,3 +400,5 @@ linked install), then **System Admin → View Modules → upgrade** on Cards.
 
 `assets/vendor/Sortable.min.js` is [SortableJS](https://github.com/SortableJS/Sortable)
 1.15.7, MIT licensed (`assets/vendor/Sortable.LICENSE`).
+`assets/vendor/markdown-it.min.js` is [markdown-it](https://github.com/markdown-it/markdown-it)
+14.3.3, MIT licensed (`assets/vendor/markdown-it.LICENSE`).
