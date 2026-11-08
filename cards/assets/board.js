@@ -209,6 +209,10 @@
         this.cardData = null;
         this.sortables = [];
         this.busy = false;
+        // New-card highlight: when the board data arrived (its new_seconds
+        // count from then), and the timers that end each card's highlight.
+        this.boardAt = 0;
+        this.newTimers = [];
 
         try {
             var saved = JSON.parse(window.localStorage.getItem(this.viewKey) || '{}');
@@ -311,6 +315,7 @@
     Board.prototype.update = function (data) {
         if (data.board) {
             this.data = data.board;
+            this.boardAt = Date.now();
             this.users = byId(this.data.users);
             this.tags = byId(this.data.tags);
             this.tasks = byId(this.data.tasks);
@@ -345,6 +350,8 @@
         var self = this;
         this.sortables.forEach(function (s) { s.destroy(); });
         this.sortables = [];
+        this.newTimers.forEach(function (t) { clearTimeout(t); });
+        this.newTimers = [];
         this.root.textContent = '';
         this.root.classList.toggle('is-compact', this.compact);
 
@@ -680,7 +687,9 @@
         var aging = this.aging();
         var stage = aging ? (card.age_stage || 0) : 0;
         var ageText = stage ? 'No activity for ' + card.age_days + ' days' : '';
-        return el('article', {
+        var label = card.key + ' ' + card.name + (ageText ? ', ' + ageText.toLowerCase() : '');
+        var newFor = this.newFor(card);
+        var node = el('article', {
             className: 'w2p-cards-card' + (card.id === this.openCardId ? ' is-open' : '')
                 + (stage ? ' is-age-' + stage + (aging.style === 'pirate' ? ' is-pirate' : '') : ''),
             'data-id': String(card.id),
@@ -688,12 +697,26 @@
             title: ageText || null,
             tabindex: '0',
             role: 'button',
-            'aria-label': card.key + ' ' + card.name + (ageText ? ', ' + ageText.toLowerCase() : ''),
+            'aria-label': label,
             onClick: function () { self.openCard(card.id); },
             onKeydown: function (e) {
                 if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); self.openCard(card.id); }
             }
         }, parts);
+        if (newFor >= 0) {
+            // Starts in the highlight color and fades to normal; a redraw
+            // continues the fade (negative delay) instead of restarting it.
+            var highlight = this.highlight();
+            node.classList.add('is-new', 'is-new-' + highlight.color);
+            node.style.setProperty('--cards-new-time', highlight.seconds + 's');
+            node.style.setProperty('--cards-new-delay', (-newFor).toFixed(2) + 's');
+            node.setAttribute('aria-label', label + ', new');
+            this.newTimers.push(setTimeout(function () {
+                node.classList.remove('is-new', 'is-new-' + highlight.color);
+                node.setAttribute('aria-label', label);
+            }, Math.max(0, (highlight.seconds - newFor) * 1000)));
+        }
+        return node;
     };
 
     // ---------------------------------------------------------------- drop
@@ -933,6 +956,17 @@
         var agingSync = function () { agingStyle.disabled = agingDays.disabled = !agingOn.checked; };
         agingOn.addEventListener('change', agingSync);
         agingSync();
+        var hl = settings.highlight || { enabled: false, seconds: 60, color: 'yellow' };
+        var hlOn = el('input', { type: 'checkbox', checked: hl.enabled, 'aria-label': 'Highlight new cards' });
+        var hlSeconds = el('input', { type: 'number', min: '10', max: '600', value: String(hl.seconds), 'aria-label': 'Fade over (seconds)' });
+        var hlColor = el('select', { 'aria-label': 'Highlight color' }, [
+            option('yellow', 'Yellow', hl.color === 'yellow'),
+            option('blue', 'Blue', hl.color === 'blue'),
+            option('green', 'Green', hl.color === 'green')
+        ]);
+        var hlSync = function () { hlSeconds.disabled = hlColor.disabled = !hlOn.checked; };
+        hlOn.addEventListener('change', hlSync);
+        hlSync();
         var hint = this.isAll
             ? 'The default board settings: the all-projects view uses them, and so does every project that hasn\'t saved its own. WIP limits apply on project boards only.'
             : 'Statuses are one global list. WIP limits are soft: a column turns amber at its limit and red above it; moves are never blocked.';
@@ -957,6 +991,15 @@
                     el('label', { className: 'w2p-cards-inline-field' }, ['Starts after ', agingDays, ' days'])
                 ]),
                 el('p', { className: 'w2p-cards-hint', text: 'Cards look older after N, 2N and 4N days without activity; activity on a subcard counts for its parent. Evergreen and Done cards never age.' })
+            ]),
+            el('h4', { text: 'New cards' }),
+            el('div', { className: 'w2p-cards-feature' }, [
+                el('label', { className: 'w2p-cards-check' }, [hlOn, ' Highlight new cards']),
+                el('div', { className: 'w2p-cards-feature-row' }, [
+                    hlColor,
+                    el('label', { className: 'w2p-cards-inline-field' }, ['Fade over ', hlSeconds, ' seconds'])
+                ]),
+                el('p', { className: 'w2p-cards-hint', text: 'A new card starts in this color and fades to normal. Others see it when their board next loads.' })
             ])
         ];
         if (this.data.can.statuses) {
@@ -967,7 +1010,7 @@
                 label: 'Save', primary: true, value: function () {
                     var out = { columns: {}, fields: {}, links: { mode: linkMode.value },
                         aging: { enabled: agingOn.checked, style: agingStyle.value, days: parseInt(agingDays.value, 10) || 7 },
-                        highlight: settings.highlight };
+                        highlight: { enabled: hlOn.checked, seconds: parseInt(hlSeconds.value, 10) || 60, color: hlColor.value } };
                     rows.forEach(function (r) { out.columns[r.id] = { wip: parseInt(r.wip.value, 10) || 0, shown: r.shown.checked }; });
                     fieldBoxes.forEach(function (f) { out.fields[f.key] = f.box.checked; });
                     return out;
@@ -1317,6 +1360,24 @@
         var refocus = focusedName && drawer.querySelector('[data-focus="' + focusedName + '"]');
         if (refocus) { refocus.focus(); }
         this.drawerRendering = false;
+    };
+
+    /** The board's highlight settings when it highlights new cards, else null. */
+    Board.prototype.highlight = function () {
+        var highlight = this.data && this.data.settings && this.data.settings.highlight;
+        return highlight && highlight.enabled ? highlight : null;
+    };
+
+    /**
+     * Seconds a card has been new for, right now, or -1 when it isn't new
+     * (any more). Counts from the server's figure, so every viewer and
+     * every redraw sees the same point in the fade.
+     */
+    Board.prototype.newFor = function (card) {
+        var highlight = this.highlight();
+        if (!highlight || card.new_seconds === null || card.new_seconds === undefined) { return -1; }
+        var elapsed = card.new_seconds + (Date.now() - this.boardAt) / 1000;
+        return elapsed < highlight.seconds ? elapsed : -1;
     };
 
     /** The board's aging settings when it ages cards, else null. */

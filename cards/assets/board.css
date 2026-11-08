@@ -250,3 +250,25 @@
 .w2p-cards-inline-field input { width: 64px; font: inherit; padding: 4px 6px; border: 1px solid var(--cards-line); border-radius: 6px; }
 .w2p-cards-card.is-pirate.is-age-2 .w2p-cards-meta, .w2p-cards-card.is-pirate.is-age-3 .w2p-cards-meta,
 .w2p-cards-card.is-pirate.is-age-2 .w2p-cards-parent, .w2p-cards-card.is-pirate.is-age-3 .w2p-cards-parent { color: #4D4433; }
+
+/* New-card highlight: the card starts in the highlight color with a strip
+   down its left edge, and both fade over the board's set time. */
+.w2p-cards-card.is-new-yellow { --cards-new-bg: #FFF1B8; --cards-new-edge: #D9A400; }
+.w2p-cards-card.is-new-blue { --cards-new-bg: #DCEBFF; --cards-new-edge: #0B63CE; }
+.w2p-cards-card.is-new-green { --cards-new-bg: #D8F5E0; --cards-new-edge: #1A7F37; }
+.w2p-cards-card.is-new {
+    position: relative;
+    animation: w2p-cards-new var(--cards-new-time, 60s) linear var(--cards-new-delay, 0s) forwards;
+}
+.w2p-cards-card.is-new::before {
+    content: ''; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 4px; border-radius: 8px 0 0 8px;
+    background: var(--cards-new-edge); pointer-events: none;
+    animation: w2p-cards-new-edge var(--cards-new-time, 60s) linear var(--cards-new-delay, 0s) forwards;
+}
+@keyframes w2p-cards-new { from { background-color: var(--cards-new-bg); } to { background-color: #fff; } }
+@keyframes w2p-cards-new-edge { from { opacity: 1; } to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+    /* No fade: the card keeps the color, then drops it when the time is up. */
+    .w2p-cards-card.is-new { animation: none; background-color: var(--cards-new-bg); }
+    .w2p-cards-card.is-new::before { animation: none; opacity: 1; }
+}

@@ -58,7 +58,7 @@ class CCardBoard
             'projects' => array(),
             'statuses' => CCardStatuses::all(),
             'settings' => $settings,
-            'cards' => $this->withAge($this->cardRows('(' . CCardAccess::effectiveProject() . ') = ' . $projectId), $settings),
+            'cards' => $this->decorate($this->cardRows('(' . CCardAccess::effectiveProject() . ') = ' . $projectId), $settings),
             'tags' => $this->pairs(CCardTags::all()),
             'users' => $this->users(),
             'tasks' => $this->pairs($this->access->visibleTasks($projectId)),
@@ -85,7 +85,7 @@ class CCardBoard
             'projects' => $projects,
             'statuses' => CCardStatuses::all(),
             'settings' => $settings,
-            'cards' => $this->withAge($this->cardRows('p.project_active = 1', 'p.project_name, p.project_id, c.card_rank, c.card_id'), $settings),
+            'cards' => $this->decorate($this->cardRows('p.project_active = 1', 'p.project_name, p.project_id, c.card_rank, c.card_id'), $settings),
             'tags' => $this->pairs(CCardTags::all()),
             'users' => $this->users(),
             'tasks' => array(),
@@ -186,7 +186,48 @@ class CCardBoard
                 // Last activity by a person (UTC), for card aging.
                 'touched' => $row['card_touched'] ? $row['card_touched'] : $row['card_created'],
                 'evergreen' => (bool) $row['card_evergreen'],
+                'created' => $row['card_created'],
             );
+        }
+
+        return $cards;
+    }
+
+    /**
+     * What the board's optional features add to its cards: age (card aging)
+     * and new_seconds (the new-card highlight).
+     *
+     * @param array<int, array<string, mixed>> $cards
+     * @param array<string, mixed>             $settings
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function decorate(array $cards, array $settings)
+    {
+        return $this->withNew($this->withAge($cards, $settings), $settings);
+    }
+
+    /**
+     * The new-card highlight: for cards created less than the board's
+     * highlight time ago, how many seconds ago (new_seconds), by the
+     * server's clock, so the fade picks up where it is for every viewer.
+     *
+     * @param array<int, array<string, mixed>> $cards
+     * @param array<string, mixed>             $settings
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function withNew(array $cards, array $settings)
+    {
+        if (empty($settings['highlight']['enabled'])) {
+            return $cards;
+        }
+        $window = (int) $settings['highlight']['seconds'];
+        $now = time();
+        foreach ($cards as $i => $card) {
+            $created = strtotime($card['created'] . ' UTC');
+            $age = $created ? max(0, $now - $created) : $window;
+            $cards[$i]['new_seconds'] = $age < $window ? $age : null;
         }
 
         return $cards;
