@@ -1,7 +1,8 @@
 <?php
 /**
- * Board settings: soft WIP limits, which status columns are shown, and
- * which fields cards show. Stored as JSON, one row per project.
+ * Board settings: soft WIP limits, which status columns are shown, which
+ * fields cards show, and the optional features (links in text, card aging,
+ * the new-card highlight). Stored as JSON, one row per project.
  *
  * Project 0 (DEFAULTS) holds the default configuration. The all-projects
  * view uses it, and so does any project that hasn't saved settings of its
@@ -21,10 +22,33 @@ class CCardSettings
         'project' => true,
     );
 
+    /** How descriptions and comments show: as typed, with links, or as Markdown. */
+    const LINK_MODES = array('off', 'links', 'markdown');
+
+    /** Card aging looks: fading (Regular) or yellowing and tearing (Pirate). */
+    const AGING_STYLES = array('regular', 'pirate');
+
+    /** Colors a new card can start in. */
+    const HIGHLIGHT_COLORS = array('yellow', 'blue', 'green');
+
+    /** Ranges for the numbers: [min, max]. */
+    const AGING_DAYS = array(1, 90);
+    const HIGHLIGHT_SECONDS = array(10, 600);
+
+    /**
+     * The optional features and their built-in defaults. Links show as links
+     * from the start; Markdown, aging and the highlight are turned on per board.
+     */
+    const FEATURES = array(
+        'links' => array('mode' => 'links'),
+        'aging' => array('enabled' => false, 'style' => 'regular', 'days' => 7),
+        'highlight' => array('enabled' => false, 'seconds' => 60, 'color' => 'yellow'),
+    );
+
     /**
      * The default configuration (row 0, else the built-in defaults).
      *
-     * @return array{columns: array<int, array{wip:int, shown:bool}>, fields: array<string, bool>}
+     * @return array<string, mixed> columns, fields, links, aging, highlight
      */
     public static function defaults()
     {
@@ -38,7 +62,7 @@ class CCardSettings
      *
      * @param int $projectId
      *
-     * @return array{columns: array<int, array{wip:int, shown:bool}>, fields: array<string, bool>}
+     * @return array<string, mixed> columns, fields, links, aging, highlight
      */
     public static function forProject($projectId)
     {
@@ -74,7 +98,7 @@ class CCardSettings
      * @param array<string, mixed>      $input
      * @param array<string, mixed>|null $base
      *
-     * @return array{columns: array<int, array{wip:int, shown:bool}>, fields: array<string, bool>}
+     * @return array<string, mixed> columns, fields, links, aging, highlight
      */
     public static function normalize(array $input, $base = null)
     {
@@ -96,14 +120,52 @@ class CCardSettings
             $fields[$field] = isset($input['fields'][$field]) ? (bool) $input['fields'][$field] : $fallback;
         }
 
-        return array('columns' => $columns, 'fields' => $fields);
+        $settings = array('columns' => $columns, 'fields' => $fields);
+        foreach (self::FEATURES as $group => $defaults) {
+            $settings[$group] = array();
+            foreach ($defaults as $key => $default) {
+                $fallback = isset($base[$group][$key]) ? $base[$group][$key] : $default;
+                $given = (isset($input[$group]) && is_array($input[$group]) && array_key_exists($key, $input[$group]))
+                    ? $input[$group][$key] : $fallback;
+                $settings[$group][$key] = self::feature($group, $key, $given, $default);
+            }
+        }
+
+        return $settings;
+    }
+
+    /**
+     * One feature setting, checked: booleans as booleans, numbers clamped to
+     * their range, choices from their list (anything else is the default).
+     *
+     * @param string $group
+     * @param string $key
+     * @param mixed  $value
+     * @param mixed  $default
+     *
+     * @return mixed
+     */
+    protected static function feature($group, $key, $value, $default)
+    {
+        if (is_bool($default)) {
+            return (bool) $value;
+        }
+        $ranges = array('aging.days' => self::AGING_DAYS, 'highlight.seconds' => self::HIGHLIGHT_SECONDS);
+        if (isset($ranges[$group . '.' . $key])) {
+            list($min, $max) = $ranges[$group . '.' . $key];
+            return is_numeric($value) ? max($min, min($max, (int) $value)) : $default;
+        }
+        $choices = array('links.mode' => self::LINK_MODES, 'aging.style' => self::AGING_STYLES, 'highlight.color' => self::HIGHLIGHT_COLORS);
+        $list = isset($choices[$group . '.' . $key]) ? $choices[$group . '.' . $key] : array();
+
+        return in_array($value, $list, true) ? $value : $default;
     }
 
     /**
      * @param int                  $projectId DEFAULTS for the default configuration
      * @param array<string, mixed> $input
      *
-     * @return array{columns: array<int, array{wip:int, shown:bool}>, fields: array<string, bool>}
+     * @return array<string, mixed> columns, fields, links, aging, highlight
      */
     public static function save($projectId, array $input)
     {

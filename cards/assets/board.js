@@ -6,6 +6,8 @@
  * rendered again from scratch, so the page always shows the server's state.
  *
  * All card data goes into the page as text (textContent), never as HTML.
+ * The one exception is Markdown (when a board turns it on): markdown-it
+ * renders it with raw HTML off, images off and only http(s)/mailto links.
  */
 (function () {
     'use strict';
@@ -109,6 +111,63 @@
         // Dark ink (#1F2328, luminance 0.0165) or white, whichever contrasts more.
         var ink = (l + 0.05) / (0.0165 + 0.05) >= 1.05 / (l + 0.05) ? '#1F2328' : '#FFFFFF';
         return 'background-color: #' + hex + '; color: ' + ink + ';';
+    }
+
+    // ----------------------------------------------------------- rich text
+
+    var LINK_REL = 'noopener noreferrer nofollow';
+    var markdownParser = null;
+
+    /**
+     * The shared markdown-it instance, or null if the script didn't load.
+     * Links: http(s), mailto and bare www. addresses only ("notes.md" or a
+     * card key stays text); no raw HTML, images or tables.
+     */
+    function parser() {
+        if (markdownParser || !window.markdownit) { return markdownParser; }
+        var md = window.markdownit('default', { html: false, linkify: true, breaks: true });
+        md.disable(['image', 'table'], true);
+        md.linkify.add('//', null).add('ftp:', null);
+        var match = md.linkify.match.bind(md.linkify);
+        md.linkify.match = function (text) {
+            return (match(text) || []).filter(function (m) { return m.schema || /^www\./i.test(m.raw); });
+        };
+        md.validateLink = function (url) { return /^(https?:|mailto:)/i.test(String(url).trim()); };
+        var linkOpen = md.renderer.rules.link_open || function (tokens, idx, opts, env, self) { return self.renderToken(tokens, idx, opts); };
+        md.renderer.rules.link_open = function (tokens, idx, opts, env, self) {
+            tokens[idx].attrSet('target', '_blank');
+            tokens[idx].attrSet('rel', LINK_REL);
+            return linkOpen(tokens, idx, opts, env, self);
+        };
+        markdownParser = md;
+        return md;
+    }
+
+    /**
+     * Text as a board shows it. mode: 'off' (as typed), 'links' (as typed,
+     * addresses clickable) or 'markdown'. Off and links keep every space and
+     * line break.
+     */
+    function richText(text, mode) {
+        var md = mode === 'off' ? null : parser();
+        var box = el('div', { className: 'w2p-cards-rendered' });
+        text = String(text || '');
+        if (md && mode === 'markdown') {
+            box.classList.add('is-markdown');
+            box.innerHTML = md.render(text);
+            return box;
+        }
+        box.classList.add('is-plain');
+        var last = 0;
+        (md ? md.linkify.match(text) : []).forEach(function (m) {
+            var href = md.normalizeLink(m.url);
+            if (!md.validateLink(href)) { return; }
+            box.appendChild(document.createTextNode(text.slice(last, m.index)));
+            box.appendChild(el('a', { href: href, target: '_blank', rel: LINK_REL, text: m.text }));
+            last = m.lastIndex;
+        });
+        box.appendChild(document.createTextNode(text.slice(last)));
+        return box;
     }
 
     function byId(list) {
@@ -830,6 +889,12 @@
             var box = el('input', { type: 'checkbox', checked: settings.fields[key] });
             return { key: key, box: box, label: el('label', { className: 'w2p-cards-check' }, [box, ' ' + labels[key]]) };
         });
+        var links = settings.links || { mode: 'off' };
+        var linkMode = el('select', { 'aria-label': 'Links in descriptions and comments' }, [
+            option('off', 'Off: text as typed', links.mode === 'off'),
+            option('links', 'Links only: web and email addresses are clickable', links.mode === 'links'),
+            option('markdown', 'Markdown: links, bold, lists, quotes and code', links.mode === 'markdown')
+        ]);
         var hint = this.isAll
             ? 'The default board settings: the all-projects view uses them, and so does every project that hasn\'t saved its own. WIP limits apply on project boards only.'
             : 'Statuses are one global list. WIP limits are soft: a column turns amber at its limit and red above it; moves are never blocked.';
@@ -840,7 +905,12 @@
                 el('tbody', {}, rows.map(function (r) { return r.row; }))
             ]),
             el('h4', { text: 'Show on cards' }),
-            el('div', { className: 'w2p-cards-fieldlist' }, fieldBoxes.map(function (f) { return f.label; }))
+            el('div', { className: 'w2p-cards-fieldlist' }, fieldBoxes.map(function (f) { return f.label; })),
+            el('h4', { text: 'Links in descriptions and comments' }),
+            el('div', { className: 'w2p-cards-feature' }, [
+                linkMode,
+                el('p', { className: 'w2p-cards-hint', text: 'Only http, https and email links. Images and HTML never show; the text is stored as typed either way.' })
+            ])
         ];
         if (this.data.can.statuses) {
             body.push(el('p', {}, [el('a', { href: this.options.statusesUrl, text: 'Edit the global status list' })]));
@@ -848,7 +918,7 @@
         this.dialog(this.isAll ? 'Default board settings' : 'Board settings', body, [
             {
                 label: 'Save', primary: true, value: function () {
-                    var out = { columns: {}, fields: {} };
+                    var out = { columns: {}, fields: {}, links: { mode: linkMode.value }, aging: settings.aging, highlight: settings.highlight };
                     rows.forEach(function (r) { out.columns[r.id] = { wip: parseInt(r.wip.value, 10) || 0, shown: r.shown.checked }; });
                     fieldBoxes.forEach(function (f) { out.fields[f.key] = f.box.checked; });
                     return out;
@@ -954,6 +1024,11 @@
         }
         var drawer = this.drawer;
         var scroll = drawer.scrollTop;
+        if (this.editingDescription && this.editingDescription !== card.id) {
+            this.editingDescription = 0;
+            this.descriptionDraft = null;
+        }
+        this.drawerRendering = true;
         drawer.textContent = '';
 
         // Header
@@ -1028,13 +1103,9 @@
             el('datalist', { id: 'w2p-cards-taglist' }, this.data.tags.map(function (t) { return option(t.name, t.name); }))
         ]));
 
-        // Description
-        var description = el('textarea', { rows: '4', 'aria-label': 'Description', disabled: !edit, 'data-focus': 'description' });
-        description.value = card.description;
-        description.addEventListener('change', function () {
-            if (description.value !== card.description) { setField('description', description.value); }
-        });
-        drawer.appendChild(this.section('Description', [description]));
+        // Description: as typed, or shown with links (or Markdown) until
+        // clicked, then edited as text.
+        drawer.appendChild(this.section('Description', this.descriptionField(card, edit, setField)));
 
         // Parent and subcards
         var related = [];
@@ -1146,11 +1217,16 @@
                 }
             } }));
         }
+        var mode = this.linksMode();
         card.activity.forEach(function (a) {
+            // Comments show like the description (links or Markdown); other
+            // lines stay plain.
+            var rich = a.type === 'comment' && mode !== 'off';
             activity.push(el('div', { className: 'w2p-cards-activity' + (a.type === 'comment' ? ' is-comment' : '') }, [
                 el('span', { className: 'w2p-cards-avatar', title: a.user_name, text: a.user ? initials(a.user_name) : 'S' }),
                 el('div', {}, [
-                    el('div', { className: 'w2p-cards-activity-text', text: a.user_name + ' ' + self.describe(a) }),
+                    el('div', { className: 'w2p-cards-activity-text', text: a.user_name + ' ' + (rich ? 'commented:' : self.describe(a)) },
+                        [rich ? richText(a['new'], mode) : null]),
                     el('div', { className: 'w2p-cards-muted', text: a.date + ' UTC' })
                 ])
             ]));
@@ -1178,6 +1254,87 @@
         drawer.scrollTop = scroll;
         var refocus = focusedName && drawer.querySelector('[data-focus="' + focusedName + '"]');
         if (refocus) { refocus.focus(); }
+        this.drawerRendering = false;
+    };
+
+    /** How this board shows descriptions and comments: off, links or markdown. */
+    Board.prototype.linksMode = function () {
+        var links = this.data && this.data.settings && this.data.settings.links;
+        return (links && links.mode) || 'off';
+    };
+
+    /**
+     * The description: a textarea when the board shows text as typed (as
+     * before), else the rendered text, which turns into a textarea when
+     * clicked (not on a link) or on Enter. Leaving the textarea saves; Esc
+     * puts the text back as it was. A draft survives the drawer redrawing.
+     */
+    Board.prototype.descriptionField = function (card, edit, setField) {
+        var self = this;
+        var mode = this.linksMode();
+        var editing = edit && this.editingDescription === card.id;
+        if (mode !== 'off' && !editing) {
+            var view = richText(card.description, mode);
+            view.classList.add('w2p-cards-description');
+            if (!card.description) {
+                view.classList.add('is-empty');
+                view.textContent = edit ? 'Add a description' : 'No description.';
+            }
+            if (edit) {
+                view.setAttribute('tabindex', '0');
+                view.setAttribute('aria-label', 'Description. Press Enter to edit.');
+                view.setAttribute('data-focus', 'description-view');
+                var start = function () {
+                    self.editingDescription = card.id;
+                    self.descriptionDraft = card.description;
+                    self.renderDrawer();
+                    var box = self.drawer && self.drawer.querySelector('textarea[data-focus="description"]');
+                    if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); }
+                };
+                view.addEventListener('click', function (e) {
+                    if (e.target.closest && e.target.closest('a')) { return; }
+                    if (window.getSelection && String(window.getSelection())) { return; }
+                    start();
+                });
+                view.addEventListener('keydown', function (e) {
+                    if (e.key === 'Enter' && e.target === view) { e.preventDefault(); start(); }
+                });
+            }
+            return [view];
+        }
+
+        var description = el('textarea', { rows: mode === 'off' ? '4' : '6', 'aria-label': 'Description', disabled: !edit, 'data-focus': 'description' });
+        description.value = editing && typeof this.descriptionDraft === 'string' ? this.descriptionDraft : card.description;
+        if (mode === 'off') {
+            description.addEventListener('change', function () {
+                if (description.value !== card.description) { setField('description', description.value); }
+            });
+            return [description];
+        }
+        var finish = function (save) {
+            if (self.editingDescription !== card.id) { return; }
+            self.editingDescription = 0;
+            self.descriptionDraft = null;
+            if (save && description.value !== card.description) {
+                setField('description', description.value);
+            } else {
+                self.renderDrawer();
+                var shown = self.drawer && self.drawer.querySelector('[data-focus="description-view"]');
+                if (shown && !save) { shown.focus(); }
+            }
+        };
+        description.addEventListener('input', function () { self.descriptionDraft = description.value; });
+        description.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+        });
+        // The drawer redrawing (a reply to another change) takes the
+        // textarea away; that isn't leaving it.
+        description.addEventListener('blur', function () { if (!self.drawerRendering) { finish(true); } });
+        var parts = [description];
+        if (mode === 'markdown') {
+            parts.push(el('p', { className: 'w2p-cards-hint', text: 'Markdown: **bold**, _italic_, - list, [text](https://…). No images or HTML.' }));
+        }
+        return parts;
     };
 
     /**

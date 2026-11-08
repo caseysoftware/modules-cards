@@ -7,7 +7,7 @@
  */
 class CCardView
 {
-    const VERSION = '0.4.2';
+    const VERSION = '0.5.0';
 
     /** @var bool */
     protected static $assetsDone = false;
@@ -25,6 +25,7 @@ class CCardView
         $v = '?v=' . self::VERSION;
         echo '<link rel="stylesheet" type="text/css" href="' . $base . 'board.css' . $v . '" />';
         echo '<script type="text/javascript" src="' . $base . 'vendor/Sortable.min.js' . $v . '"></script>';
+        echo '<script type="text/javascript" src="' . $base . 'vendor/markdown-it.min.js' . $v . '"></script>';
         echo '<script type="text/javascript" src="' . $base . 'board.js' . $v . '"></script>';
     }
 

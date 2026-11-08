@@ -194,3 +194,28 @@
 .w2p-cards-movelist { margin: 4px 0 8px; padding-left: 18px; max-height: 180px; overflow-y: auto; color: var(--cards-ink); }
 .w2p-cards-movelist li { margin: 2px 0; overflow-wrap: anywhere; }
 .w2p-cards-toast a { color: #fff; font-weight: 600; text-decoration: underline; }
+
+/* Links and Markdown in descriptions and comments */
+.w2p-cards-rendered { font-size: 13px; line-height: 1.45; color: var(--cards-ink); overflow-wrap: anywhere; }
+.w2p-cards-rendered.is-plain { white-space: pre-wrap; }
+.w2p-cards-rendered a { color: var(--cards-accent-ink); text-decoration: underline; }
+.w2p-cards-rendered.is-markdown > :first-child { margin-top: 0; }
+.w2p-cards-rendered.is-markdown > :last-child { margin-bottom: 0; }
+.w2p-cards-rendered.is-markdown p, .w2p-cards-rendered.is-markdown ul, .w2p-cards-rendered.is-markdown ol,
+.w2p-cards-rendered.is-markdown blockquote, .w2p-cards-rendered.is-markdown pre { margin: 0 0 8px; }
+.w2p-cards-rendered.is-markdown ul, .w2p-cards-rendered.is-markdown ol { padding-left: 20px; }
+.w2p-cards-rendered.is-markdown h1, .w2p-cards-rendered.is-markdown h2, .w2p-cards-rendered.is-markdown h3,
+.w2p-cards-rendered.is-markdown h4, .w2p-cards-rendered.is-markdown h5, .w2p-cards-rendered.is-markdown h6 { font-size: 14px; font-weight: 600; margin: 10px 0 4px; }
+.w2p-cards-rendered.is-markdown blockquote { padding-left: 10px; border-left: 3px solid var(--cards-line); color: var(--cards-muted); }
+.w2p-cards-rendered code { font-family: SFMono-Regular, Consolas, "Liberation Mono", monospace; font-size: 12px; background: var(--cards-ground); padding: 1px 4px; border-radius: 4px; }
+.w2p-cards-rendered pre { background: var(--cards-ground); padding: 8px; border-radius: 6px; overflow-x: auto; white-space: pre; }
+.w2p-cards-rendered pre code { padding: 0; background: none; }
+.w2p-cards-description { min-height: 60px; padding: 6px 8px; border: 1px solid var(--cards-line); border-radius: 6px; background: #fff; }
+.w2p-cards-description[tabindex] { cursor: text; }
+.w2p-cards-description[tabindex]:hover { border-color: #8C959F; }
+.w2p-cards-description:focus { outline: 2px solid var(--cards-accent); outline-offset: 1px; }
+.w2p-cards-description.is-empty { color: var(--cards-muted); }
+.w2p-cards-rendered.is-markdown { white-space: normal; }
+.w2p-cards-activity .w2p-cards-rendered { margin-top: 2px; }
+.w2p-cards-feature { display: flex; flex-direction: column; gap: 6px; }
+.w2p-cards-feature .w2p-cards-hint { margin: 0; }
