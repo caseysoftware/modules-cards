@@ -97,6 +97,61 @@ def main():
     sql('delete from card_settings where settings_project = 0')
     settings(links={'mode': 'links'}, aging={'enabled': False}, highlight={'enabled': False})
 
+    def back(card_id, days):
+        """Makes a card's last activity `days` days (and an hour) ago."""
+        sql('update cards set card_touched = utc_timestamp() - interval %d day - interval 1 hour where card_id = %d' % (days, card_id))
+
+    def touched_days(card_id):
+        return int(sql('select timestampdiff(day, card_touched, utc_timestamp()) from cards where card_id = %d' % card_id)[0][0])
+
+    def aged(card_id):
+        b = admin.call('board', {'project_id': PROJECT})[1]['data']['board']
+        c = card(b, card_id)
+        return c.get('age_stage'), c.get('age_days')
+
+    print('== aging: what counts as activity')
+    top = mk('Kitchen cabinets')
+    sub = mk('Pick cabinet hardware', parent=top)
+    subsub = mk('Order hinges', parent=sub)
+    other = mk('Paint the shed')
+    for c in (top, sub, subsub, other):
+        back(c, 30)
+    admin.call('comment', {'card_id': subsub, 'text': 'Ordered.'})
+    check([touched_days(c) for c in (subsub, sub, top, other)] == [0, 0, 0, 30], 'a comment on a sub-subcard counts for it, its parent and the top card')
+    b = admin.call('board', {'project_id': PROJECT})[1]['data']['board']
+    todo = [c for c in b['cards'] if c['status'] == statuses['To Do'] and c['id'] != other]
+    admin.call('move', {'card_id': other, 'version': version(other), 'group': 'status', 'value': None, 'before': 0, 'after': todo[0]['id']})
+    admin.call('card', {'card_id': other})
+    check(touched_days(other) == 30, 'reordering a card in its column or opening it doesn\'t')
+    admin.call('move', {'card_id': other, 'version': version(other), 'group': 'status', 'value': statuses['In Progress'], 'before': 0, 'after': 0})
+    check(touched_days(other) == 0, 'moving it to another column does')
+    for field, call in (('tag', lambda c: admin.call('tag_add', {'card_id': c, 'name': 'aging-' + tag})),
+                        ('field edit', lambda c: admin.call('update', {'card_id': c, 'version': version(c), 'fields': {'priority': 1}}))):
+        back(other, 30)
+        call(other)
+        check(touched_days(other) == 0, 'so does a %s' % field)
+    check(aged(other) == (None, None), 'boards without aging send no ages')
+
+    print('== aging: stages')
+    settings(aging={'enabled': True, 'days': 7})
+    stages = {}
+    for days in (6, 7, 14, 28):
+        stages[days] = mk('Aged %d days' % days)
+        back(stages[days], days)
+    check([aged(stages[d]) for d in (6, 7, 14, 28)] == [(0, 6), (1, 7), (2, 14), (3, 28)], 'stages at 7, 14 and 28 days (%s)' % [aged(stages[d]) for d in (6, 7, 14, 28)])
+    settings(aging={'days': 3})
+    check(aged(stages[6])[0] == 2, 'and at 3, 6 and 12 days when it starts after 3')
+    settings(aging={'days': 7})
+    ever = mk('House rules')
+    admin.call('update', {'card_id': ever, 'version': version(ever), 'fields': {'evergreen': True}})
+    back(ever, 60)
+    check(aged(ever) == (0, 60), 'Evergreen cards don\'t age')
+    log = admin.call('card', {'card_id': ever})[1]['data']['card']['activity']
+    check(log[0]['field'] == 'evergreen' and log[0]['new'] == 'Evergreen', 'marking a card Evergreen is in its activity')
+    done = mk('Finished long ago', status='Done')
+    back(done, 60)
+    check(aged(done) == (0, 60), 'neither do Done cards')
+
     linked = mk('Window specs')
     describe(linked, DESCRIPTION)
     check(description(linked) == DESCRIPTION, 'the description is stored exactly as typed')
@@ -218,6 +273,45 @@ def main():
         page.wait_for_selector('.w2p-cards-toast:has-text("Board settings saved")')
         s = admin.call('board', {'project_id': PROJECT})[1]['data']['board']['settings']
         check(s['links']['mode'] == 'markdown', 'and saves it')
+
+        print('== aging on the board')
+        open_board()
+        old = page.locator('.w2p-cards-card[data-id="%d"]' % stages[28])
+        check(old.get_attribute('class').split()[-1] == 'is-age-3' and old.get_attribute('title') == 'No activity for 28 days',
+              'an old card fades and says why')
+        check(old.evaluate('(n) => getComputedStyle(n).opacity') == '0.4', 'faded to 40%')
+        old.hover()
+        check(old.evaluate('(n) => getComputedStyle(n).opacity') == '1', 'and shows in full under the mouse')
+        check(page.locator('.w2p-cards-card[data-id="%d"]' % stages[6]).get_attribute('data-age') is None, 'a newer card doesn\'t')
+        page.check('.w2p-cards-toolbar input[aria-label="Only aging cards"]')
+        shown = page.locator('.w2p-cards-card').evaluate_all('(cards) => cards.map((c) => +c.getAttribute("data-age") || 0)')
+        check(shown and min(shown) >= 1, 'Aging only shows just the aging cards (%d)' % len(shown))
+        page.uncheck('.w2p-cards-toolbar input[aria-label="Only aging cards"]')
+        open_card(stages[14])
+        line = page.locator('.w2p-cards-drawer .w2p-cards-touched').inner_text()
+        check(line.startswith('Last activity ') and line.endswith(', 14 days ago'), 'the card says when it last saw activity (%s)' % line)
+        page.check('.w2p-cards-drawer input[aria-label="Doesn\'t age (Evergreen)"]')
+        page.wait_for_selector('.w2p-cards-evergreen-note')
+        check(page.locator('.w2p-cards-card[data-id="%d"]' % stages[14]).get_attribute('data-age') is None
+              and int(sql('select card_evergreen from cards where card_id = %d' % stages[14])[0][0]) == 1, 'Evergreen stops it aging')
+        close_card()
+        settings(aging={'style': 'pirate'})
+        open_board()
+        pirate = page.locator('.w2p-cards-card[data-id="%d"]' % stages[28])
+        check('is-pirate' in pirate.get_attribute('class') and pirate.evaluate('(n) => getComputedStyle(n).clipPath') != 'none'
+              and pirate.evaluate('(n) => getComputedStyle(n).opacity') == '1', 'Pirate: yellowed and torn instead of faded')
+        if shots:
+            pirate.scroll_into_view_if_needed()
+            page.locator('.w2p-cards-column', has=pirate).screenshot(path=os.path.join(shots, 'pirate.png'))
+        page.click('.w2p-cards-toolbar button:has-text("Board settings")')
+        check(page.locator('.w2p-cards-dialog input[aria-label="Age cards"]').is_checked()
+              and page.locator('.w2p-cards-dialog select[aria-label="Aging style"]').input_value() == 'pirate', 'the dialog shows the aging settings')
+        page.uncheck('.w2p-cards-dialog input[aria-label="Age cards"]')
+        check(page.locator('.w2p-cards-dialog input[aria-label="Start aging after (days)"]').is_disabled(), 'its options switch off with it')
+        page.click('.w2p-cards-dialog button:has-text("Save")')
+        page.wait_for_selector('.w2p-cards-toast:has-text("Board settings saved")')
+        check(page.locator('.w2p-cards-card[data-age]').count() == 0 and page.locator('input[aria-label="Only aging cards"]').count() == 0,
+              'turning aging off shows every card as normal')
 
         print('== console')
         check(not errors, 'no browser errors (%s)' % errors[:3])

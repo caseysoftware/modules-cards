@@ -101,12 +101,15 @@ class CSetupCards extends w2p_System_Setup
                 card_updator int(11) NOT NULL DEFAULT 0,
                 card_updated datetime NOT NULL,
                 card_version int(11) NOT NULL DEFAULT 1,
+                card_touched datetime DEFAULT NULL,
+                card_evergreen tinyint(1) NOT NULL DEFAULT 0,
                 PRIMARY KEY (card_id),
                 KEY idx_card_project (card_project),
                 KEY idx_card_task (card_task),
                 KEY idx_card_parent (card_parent),
                 KEY idx_card_status (card_status),
-                KEY idx_card_rank (card_project, card_rank)
+                KEY idx_card_rank (card_project, card_rank),
+                KEY idx_card_touched (card_project, card_touched)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8',
             'card_dependencies' => '(
                 dependency_card int(11) NOT NULL,
@@ -203,7 +206,71 @@ class CSetupCards extends w2p_System_Setup
                 return false;
             }
         }
+        if (version_compare($old_version, '0.5.0', '<')) {
+            // 0.5.0 adds card aging: when a card last saw activity, and
+            // cards that never age.
+            $q = $this->_getQuery();
+            $q->alterTable('cards');
+            $q->createDefinition('card_touched datetime DEFAULT NULL, ADD card_evergreen tinyint(1) NOT NULL DEFAULT 0,'
+                . ' ADD KEY idx_card_touched (card_project, card_touched)');
+            if (!$q->exec()) {
+                $this->_errors['cards'] = 'Could not add the card aging columns';
+                return false;
+            }
+            $this->backfillTouched();
+        }
 
         return true;
+    }
+
+    /**
+     * Sets card_touched on existing cards: the later of their creation and
+     * the newest activity by a person on the card or any card below it.
+     */
+    protected function backfillTouched()
+    {
+        $q = $this->_getQuery();
+        $q->addTable('card_activity');
+        $q->addQuery('activity_card, MAX(activity_date) AS touched');
+        $q->addWhere('activity_user > 0');
+        $q->addWhere("activity_type <> 'system'");
+        $q->addGroup('activity_card');
+        $active = $q->loadHashList();
+
+        $q = $this->_getQuery();
+        $q->addTable('cards');
+        $q->addQuery('card_id, card_parent, card_created');
+        $cards = array();
+        foreach ($q->loadList() as $row) {
+            $id = (int) $row['card_id'];
+            $touched = (string) $row['card_created'];
+            if (isset($active[$id]) && (string) $active[$id] > $touched) {
+                $touched = (string) $active[$id];
+            }
+            $cards[$id] = array('parent' => (int) $row['card_parent'], 'touched' => $touched);
+        }
+        // Each card's time also counts for every card above it.
+        $result = array();
+        foreach ($cards as $id => $card) {
+            $result[$id] = $card['touched'];
+        }
+        foreach ($cards as $id => $card) {
+            $parent = $card['parent'];
+            $seen = array($id => true);
+            while ($parent && isset($cards[$parent]) && !isset($seen[$parent])) {
+                $seen[$parent] = true;
+                if ($card['touched'] > $result[$parent]) {
+                    $result[$parent] = $card['touched'];
+                }
+                $parent = $cards[$parent]['parent'];
+            }
+        }
+        foreach ($result as $id => $touched) {
+            $q = $this->_getQuery();
+            $q->addTable('cards');
+            $q->addUpdate('card_touched', $touched);
+            $q->addWhere('card_id = ' . (int) $id);
+            $q->exec();
+        }
     }
 }

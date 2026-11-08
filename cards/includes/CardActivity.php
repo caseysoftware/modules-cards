@@ -45,6 +45,39 @@ class CCardActivity
         $q->addInsert('activity_new', (null === $new) ? '' : (string) $new);
         $q->addInsert('activity_related', (int) $related);
         $q->exec();
+
+        // Card aging: what a person does to a card (not the system) makes
+        // it, and every card above it, current again.
+        if ((int) $userId > 0 && self::SYSTEM !== $type) {
+            self::touch($cardId);
+        }
+    }
+
+    /**
+     * Marks a card and its parents (up to the top) as just worked on.
+     *
+     * @param int $cardId
+     */
+    public static function touch($cardId)
+    {
+        $ids = array();
+        $id = (int) $cardId;
+        while ($id > 0 && !isset($ids[$id]) && count($ids) < 100) {
+            $ids[$id] = true;
+            $q = new w2p_Database_Query();
+            $q->addTable('cards');
+            $q->addQuery('card_parent');
+            $q->addWhere('card_id = ' . $id);
+            $id = (int) $q->loadResult();
+        }
+        if (!$ids) {
+            return;
+        }
+        $q = new w2p_Database_Query();
+        $q->addTable('cards');
+        $q->addUpdate('card_touched', $q->dbfnNowWithTZ());
+        $q->addWhere('card_id IN (' . implode(',', array_keys($ids)) . ')');
+        $q->exec();
     }
 
     /**

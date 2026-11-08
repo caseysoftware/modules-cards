@@ -242,6 +242,9 @@ class CCardStore
         if (array_key_exists('task', $fields)) {
             $clean['card_task'] = max(0, (int) $fields['task']);
         }
+        if (array_key_exists('evergreen', $fields)) {
+            $clean['card_evergreen'] = $fields['evergreen'] ? 1 : 0;
+        }
 
         return $this->errors ? false : $clean;
     }
@@ -291,6 +294,7 @@ class CCardStore
         $q->addInsert('card_created', $now);
         $q->addInsert('card_updator', $this->userId);
         $q->addInsert('card_updated', $now);
+        $q->addInsert('card_touched', $now);
         $q->addInsert('card_version', 1);
         if (!$q->exec()) {
             return $this->fail('store', 'The card could not be saved.');
@@ -398,6 +402,8 @@ class CCardStore
                     return CCardStore::taskLabel((int) $value);
                 case 'card_due_date':
                     return (string) $value;
+                case 'card_evergreen':
+                    return $value ? 'Evergreen' : 'Ages';
                 default:
                     return (string) $value;
             }
@@ -668,6 +674,8 @@ class CCardStore
             $q->addInsert('card_created', $now);
             $q->addInsert('card_updator', $this->userId);
             $q->addInsert('card_updated', $now);
+            $q->addInsert('card_touched', $now);
+            $q->addInsert('card_evergreen', (int) $row['card_evergreen']);
             $q->addInsert('card_version', 1);
             if (!$q->exec()) {
                 if ($map) {

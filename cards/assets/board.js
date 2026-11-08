@@ -170,6 +170,18 @@
         return box;
     }
 
+    // --------------------------------------------------------------- aging
+
+    /** "2026-11-02 05:09:45" (UTC) -> whole days since then, by this browser's clock. */
+    function daysSince(utc) {
+        var t = Date.parse(String(utc || '').replace(' ', 'T') + 'Z');
+        return isNaN(t) ? 0 : Math.max(0, Math.floor((Date.now() - t) / 86400000));
+    }
+
+    function daysText(days) {
+        return days === 0 ? 'today' : (days === 1 ? '1 day ago' : days + ' days ago');
+    }
+
     function byId(list) {
         var map = {};
         (list || []).forEach(function (item) { map[item.id] = item; });
@@ -187,7 +199,7 @@
         this.viewKey = 'w2p-cards-view' + (this.isAll ? '-all' : '');
         this.data = null;
         this.group = 'status';
-        this.filters = { owner: '', tag: '', q: '', subcards: true };
+        this.filters = { owner: '', tag: '', q: '', subcards: true, aging: false };
         // Statuses this viewer has hidden on this board ({ statusId: true }),
         // e.g. Done to see what's left, or everything but Done to see what's finished.
         this.hiddenStatuses = {};
@@ -388,6 +400,15 @@
             }),
             ' Subcards as cards'
         ]));
+        if (this.aging()) {
+            bar.appendChild(el('label', { className: 'w2p-cards-check', title: 'Only cards that have started to age' }, [
+                el('input', {
+                    type: 'checkbox', checked: this.filters.aging, 'aria-label': 'Only aging cards',
+                    onChange: function () { self.filters.aging = this.checked; self.render(); }
+                }),
+                ' Aging only'
+            ]));
+        }
 
         var search = el('input', {
             type: 'search', placeholder: 'Filter cards', 'aria-label': 'Filter cards', value: this.filters.q,
@@ -525,6 +546,7 @@
         var f = this.filters;
         if (!f.subcards && card.parent) { return false; }
         if (this.hiddenStatuses[card.status]) { return false; }
+        if (f.aging && this.aging() && !(card.age_stage > 0)) { return false; }
         if (f.owner !== '' && String(card.owner) !== f.owner) { return false; }
         if (f.tag !== '' && card.tags.indexOf(parseInt(f.tag, 10)) === -1) { return false; }
         if (f.q) {
@@ -655,12 +677,18 @@
             parts.push(meta);
         }
 
+        var aging = this.aging();
+        var stage = aging ? (card.age_stage || 0) : 0;
+        var ageText = stage ? 'No activity for ' + card.age_days + ' days' : '';
         return el('article', {
-            className: 'w2p-cards-card' + (card.id === this.openCardId ? ' is-open' : ''),
+            className: 'w2p-cards-card' + (card.id === this.openCardId ? ' is-open' : '')
+                + (stage ? ' is-age-' + stage + (aging.style === 'pirate' ? ' is-pirate' : '') : ''),
             'data-id': String(card.id),
+            'data-age': stage ? String(stage) : null,
+            title: ageText || null,
             tabindex: '0',
             role: 'button',
-            'aria-label': card.key + ' ' + card.name,
+            'aria-label': card.key + ' ' + card.name + (ageText ? ', ' + ageText.toLowerCase() : ''),
             onClick: function () { self.openCard(card.id); },
             onKeydown: function (e) {
                 if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); self.openCard(card.id); }
@@ -895,6 +923,16 @@
             option('links', 'Links only: web and email addresses are clickable', links.mode === 'links'),
             option('markdown', 'Markdown: links, bold, lists, quotes and code', links.mode === 'markdown')
         ]);
+        var agingSet = settings.aging || { enabled: false, style: 'regular', days: 7 };
+        var agingOn = el('input', { type: 'checkbox', checked: agingSet.enabled, 'aria-label': 'Age cards' });
+        var agingStyle = el('select', { 'aria-label': 'Aging style' }, [
+            option('regular', 'Regular: cards fade', agingSet.style === 'regular'),
+            option('pirate', 'Pirate: cards yellow, tear and crack', agingSet.style === 'pirate')
+        ]);
+        var agingDays = el('input', { type: 'number', min: '1', max: '90', value: String(agingSet.days), 'aria-label': 'Start aging after (days)' });
+        var agingSync = function () { agingStyle.disabled = agingDays.disabled = !agingOn.checked; };
+        agingOn.addEventListener('change', agingSync);
+        agingSync();
         var hint = this.isAll
             ? 'The default board settings: the all-projects view uses them, and so does every project that hasn\'t saved its own. WIP limits apply on project boards only.'
             : 'Statuses are one global list. WIP limits are soft: a column turns amber at its limit and red above it; moves are never blocked.';
@@ -910,6 +948,15 @@
             el('div', { className: 'w2p-cards-feature' }, [
                 linkMode,
                 el('p', { className: 'w2p-cards-hint', text: 'Only http, https and email links. Images and HTML never show; the text is stored as typed either way.' })
+            ]),
+            el('h4', { text: 'Card aging' }),
+            el('div', { className: 'w2p-cards-feature' }, [
+                el('label', { className: 'w2p-cards-check' }, [agingOn, ' Age cards nobody has worked on']),
+                el('div', { className: 'w2p-cards-feature-row' }, [
+                    agingStyle,
+                    el('label', { className: 'w2p-cards-inline-field' }, ['Starts after ', agingDays, ' days'])
+                ]),
+                el('p', { className: 'w2p-cards-hint', text: 'Cards look older after N, 2N and 4N days without activity; activity on a subcard counts for its parent. Evergreen and Done cards never age.' })
             ])
         ];
         if (this.data.can.statuses) {
@@ -918,7 +965,9 @@
         this.dialog(this.isAll ? 'Default board settings' : 'Board settings', body, [
             {
                 label: 'Save', primary: true, value: function () {
-                    var out = { columns: {}, fields: {}, links: { mode: linkMode.value }, aging: settings.aging, highlight: settings.highlight };
+                    var out = { columns: {}, fields: {}, links: { mode: linkMode.value },
+                        aging: { enabled: agingOn.checked, style: agingStyle.value, days: parseInt(agingDays.value, 10) || 7 },
+                        highlight: settings.highlight };
                     rows.forEach(function (r) { out.columns[r.id] = { wip: parseInt(r.wip.value, 10) || 0, shown: r.shown.checked }; });
                     fieldBoxes.forEach(function (f) { out.fields[f.key] = f.box.checked; });
                     return out;
@@ -1044,6 +1093,13 @@
             el('button', { type: 'button', className: 'w2p-cards-close', 'aria-label': 'Close', text: '×', onClick: function () { self.closeDrawer(); } })
         ]));
         drawer.appendChild(name);
+        var aging = this.aging();
+        if (aging) {
+            drawer.appendChild(el('p', { className: 'w2p-cards-touched' }, [
+                'Last activity ' + longDate(String(card.touched).substr(0, 10)) + ', ' + daysText(daysSince(card.touched)),
+                card.evergreen ? el('span', { className: 'w2p-cards-evergreen-note', text: ' · Evergreen: doesn\'t age' }) : null
+            ]));
+        }
 
         // Fields
         var grid = el('div', { className: 'w2p-cards-grid' });
@@ -1078,6 +1134,12 @@
                 (edit && can.add) ? el('button', { type: 'button', className: 'w2p-cards-link', text: 'Move to…', onClick: function () { self.moveDialog(card); } }) : null
             ])
         ]));
+        if (aging) {
+            grid.appendChild(el('label', { className: 'w2p-cards-check w2p-cards-evergreen' }, [
+                el('input', { type: 'checkbox', checked: card.evergreen, disabled: !edit, 'aria-label': 'Doesn\'t age (Evergreen)', onChange: function () { setField('evergreen', this.checked); } }),
+                ' Doesn\'t age (Evergreen)'
+            ]));
+        }
         drawer.appendChild(grid);
         if (card.task) {
             drawer.appendChild(el('p', { className: 'w2p-cards-hint' }, [el('a', { href: this.options.taskUrl + card.task, text: 'Open task #' + card.task })]));
@@ -1255,6 +1317,12 @@
         var refocus = focusedName && drawer.querySelector('[data-focus="' + focusedName + '"]');
         if (refocus) { refocus.focus(); }
         this.drawerRendering = false;
+    };
+
+    /** The board's aging settings when it ages cards, else null. */
+    Board.prototype.aging = function () {
+        var aging = this.data && this.data.settings && this.data.settings.aging;
+        return aging && aging.enabled ? aging : null;
     };
 
     /** How this board shows descriptions and comments: off, links or markdown. */
@@ -1653,6 +1721,7 @@
             case 'comment': return 'commented: ' + a['new'];
             case 'changed':
                 if (a.field === 'description') { return 'changed the description'; }
+                if (a.field === 'evergreen') { return a['new'] === 'Evergreen' ? 'marked this card Evergreen, so it doesn\'t age' : 'let this card age again'; }
                 if (!a.old) { return 'set ' + (FIELD_LABELS[a.field] || a.field) + ' to ' + q(a['new']); }
                 if (!a['new']) { return 'cleared ' + (FIELD_LABELS[a.field] || a.field) + ' (was ' + q(a.old) + ')'; }
                 return 'changed ' + (FIELD_LABELS[a.field] || a.field) + ' from ' + q(a.old) + ' to ' + q(a['new']);

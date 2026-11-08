@@ -46,6 +46,8 @@ class CCardBoard
             return $this->boardAll();
         }
 
+        $settings = CCardSettings::forProject($projectId);
+
         return array(
             'all' => false,
             'project' => array(
@@ -55,8 +57,8 @@ class CCardBoard
             ),
             'projects' => array(),
             'statuses' => CCardStatuses::all(),
-            'settings' => CCardSettings::forProject($projectId),
-            'cards' => $this->cardRows('(' . CCardAccess::effectiveProject() . ') = ' . $projectId),
+            'settings' => $settings,
+            'cards' => $this->withAge($this->cardRows('(' . CCardAccess::effectiveProject() . ') = ' . $projectId), $settings),
             'tags' => $this->pairs(CCardTags::all()),
             'users' => $this->users(),
             'tasks' => $this->pairs($this->access->visibleTasks($projectId)),
@@ -75,14 +77,15 @@ class CCardBoard
     public function boardAll()
     {
         $projects = $this->access->visibleProjects(true);
+        $settings = CCardSettings::defaults();
 
         return array(
             'all' => true,
             'project' => array('id' => self::ALL, 'name' => $this->AppUI->_('All projects', UI_OUTPUT_RAW), 'short_name' => ''),
             'projects' => $projects,
             'statuses' => CCardStatuses::all(),
-            'settings' => CCardSettings::defaults(),
-            'cards' => $this->cardRows('p.project_active = 1', 'p.project_name, p.project_id, c.card_rank, c.card_id'),
+            'settings' => $settings,
+            'cards' => $this->withAge($this->cardRows('p.project_active = 1', 'p.project_name, p.project_id, c.card_rank, c.card_id'), $settings),
             'tags' => $this->pairs(CCardTags::all()),
             'users' => $this->users(),
             'tasks' => array(),
@@ -180,7 +183,43 @@ class CCardBoard
                 'subcards_done' => $kidsDone,
                 // null: doesn't repeat; true: repeats; false: its repeat is paused
                 'repeats' => array_key_exists($id, $repeating) ? $repeating[$id] : null,
+                // Last activity by a person (UTC), for card aging.
+                'touched' => $row['card_touched'] ? $row['card_touched'] : $row['card_created'],
+                'evergreen' => (bool) $row['card_evergreen'],
             );
+        }
+
+        return $cards;
+    }
+
+    /**
+     * Card aging: how many whole days each card has gone without activity
+     * (age_days) and how old it looks (age_stage 0-3), when the board ages
+     * cards. A card ages from N days, more from 2N and most from 4N.
+     * Evergreen cards and cards in closed statuses (Done) never age.
+     *
+     * @param array<int, array<string, mixed>> $cards
+     * @param array<string, mixed>             $settings
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function withAge(array $cards, array $settings)
+    {
+        if (empty($settings['aging']['enabled'])) {
+            return $cards;
+        }
+        $days = max(1, (int) $settings['aging']['days']);
+        $closed = CCardStatuses::closedIds();
+        $now = time();
+        foreach ($cards as $i => $card) {
+            $since = strtotime($card['touched'] . ' UTC');
+            $age = $since ? (int) floor(max(0, $now - $since) / 86400) : 0;
+            $stage = 0;
+            if (!$card['evergreen'] && !in_array($card['status'], $closed, true)) {
+                $stage = $age >= 4 * $days ? 3 : ($age >= 2 * $days ? 2 : ($age >= $days ? 1 : 0));
+            }
+            $cards[$i]['age_days'] = $age;
+            $cards[$i]['age_stage'] = $stage;
         }
 
         return $cards;

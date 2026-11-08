@@ -219,3 +219,34 @@
 .w2p-cards-activity .w2p-cards-rendered { margin-top: 2px; }
 .w2p-cards-feature { display: flex; flex-direction: column; gap: 6px; }
 .w2p-cards-feature .w2p-cards-hint { margin: 0; }
+
+/* Card aging: Regular fades; Pirate yellows, tears and cracks. Hovering,
+   focusing or opening a faded card shows it in full. */
+.w2p-cards-card.is-age-1 { opacity: 0.8; }
+.w2p-cards-card.is-age-2 { opacity: 0.6; }
+.w2p-cards-card.is-age-3 { opacity: 0.4; }
+.w2p-cards-card[data-age]:hover, .w2p-cards-card[data-age]:focus, .w2p-cards-card[data-age].is-open { opacity: 1; }
+.w2p-cards-card.is-pirate { opacity: 1; }
+.w2p-cards-card.is-pirate.is-age-1 { background: #FBF4DF; border-color: #E4D6AE; }
+.w2p-cards-card.is-pirate.is-age-2, .w2p-cards-card.is-pirate.is-age-3 {
+    border-bottom: 0; border-radius: 8px 8px 0 0; padding-bottom: 16px;
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 5px), 94% 100%, 88% calc(100% - 6px), 81% calc(100% - 1px), 74% calc(100% - 7px),
+        66% calc(100% - 2px), 58% calc(100% - 6px), 50% 100%, 43% calc(100% - 5px), 35% calc(100% - 1px), 27% calc(100% - 7px),
+        19% calc(100% - 2px), 11% calc(100% - 6px), 5% 100%, 0 calc(100% - 4px));
+}
+.w2p-cards-card.is-pirate.is-age-2 { background: #F6E7BC; border-color: #D9C38A; }
+.w2p-cards-card.is-pirate.is-age-3 {
+    border-color: #C9AA62;
+    background-color: #EED596;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='120' viewBox='0 0 240 120'%3E%3Cg fill='none' stroke='%237A5A1E' stroke-opacity='0.28' stroke-width='1'%3E%3Cpath d='M0 18 L22 26 L35 22 L58 38 L70 35'/%3E%3Cpath d='M240 70 L214 76 L205 92 L182 98 L176 120'/%3E%3Cpath d='M120 0 L126 14 L118 27 L131 41'/%3E%3C/g%3E%3C/svg%3E");
+    background-size: 240px 120px; background-repeat: no-repeat; background-position: right top;
+}
+.w2p-cards-card.is-pirate:focus, .w2p-cards-card.is-pirate.is-open { clip-path: none; }
+.w2p-cards-touched { margin: 2px 0 0; font-size: 12px; color: var(--cards-muted); }
+.w2p-cards-evergreen-note { color: #1A7F37; }
+.w2p-cards-grid .w2p-cards-evergreen { color: var(--cards-ink); font-size: 13px; }
+.w2p-cards-feature-row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.w2p-cards-inline-field { display: inline-flex; gap: 6px; align-items: center; color: var(--cards-ink); font-size: 13px; }
+.w2p-cards-inline-field input { width: 64px; font: inherit; padding: 4px 6px; border: 1px solid var(--cards-line); border-radius: 6px; }
+.w2p-cards-card.is-pirate.is-age-2 .w2p-cards-meta, .w2p-cards-card.is-pirate.is-age-3 .w2p-cards-meta,
+.w2p-cards-card.is-pirate.is-age-2 .w2p-cards-parent, .w2p-cards-card.is-pirate.is-age-3 .w2p-cards-parent { color: #4D4433; }
