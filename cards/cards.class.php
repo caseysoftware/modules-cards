@@ -153,9 +153,19 @@ class CCard extends w2p_Core_BaseObject
         );
     }
 
+    /** Most entries each kind of date (cards, checklist items) adds to one calendar. */
+    const CALENDAR_LIMIT = 1000;
+
     /**
-     * The user's open cards with a due date: the cards they own that they
-     * can still see, not in a closed status.
+     * Every date the user's open cards fall on, between $from and $to: each
+     * card's own due date, and the due date of each of its open checklist
+     * items. Cards are the ones the user owns and can still see, not in a
+     * closed status. Sorted by date; on one date a card's own entry comes
+     * before its items, which keep their checklist order.
+     *
+     * Each row: kind ('card' or 'item'), date (Y-m-d), the card's columns
+     * (card_id, card_name, ...) and, for items, item_id, item_text,
+     * item_version and item_updated.
      *
      * @param int    $userId
      * @param string $from   Y-m-d, inclusive ('' for no lower bound)
@@ -163,33 +173,83 @@ class CCard extends w2p_Core_BaseObject
      *
      * @return array<int, array<string, mixed>>
      */
-    protected function dueCards($userId, $from, $to)
+    protected function dueDates($userId, $from, $to)
     {
         $access = new CCardAccess($this->_AppUI);
+        $closed = CCardStatuses::closedIds();
+        $cardColumns = 'c.card_id, c.card_name, c.card_description, c.card_updated,'
+            . ' c.card_version, c.card_project, p.project_name, p.project_short_name';
+        $limit = function (w2p_Database_Query $q, $column) use ($access, $userId, $from, $to, $closed) {
+            $access->restrict($q);
+            $q->addWhere('c.card_owner = ' . (int) $userId);
+            $q->addWhere($column . ' IS NOT NULL');
+            if ('' !== $from) {
+                $q->addWhere($column . ' >= ' . $q->quote($from));
+            }
+            $q->addWhere($column . ' <= ' . $q->quote($to));
+            if ($closed) {
+                $q->addWhere('c.card_status NOT IN (' . implode(',', $closed) . ')');
+            }
+            $q->setLimit(self::CALENDAR_LIMIT);
+        };
+
+        $rows = array();
         $q = new w2p_Database_Query();
         $q->addTable('cards', 'c');
-        $q->addQuery('c.card_id, c.card_name, c.card_description, c.card_due_date, c.card_updated,'
-            . ' c.card_version, c.card_project, p.project_name, p.project_short_name');
-        $access->restrict($q);
-        $q->addWhere('c.card_owner = ' . (int) $userId);
-        $q->addWhere('c.card_due_date IS NOT NULL');
-        if ('' !== $from) {
-            $q->addWhere('c.card_due_date >= ' . $q->quote($from));
-        }
-        $q->addWhere('c.card_due_date <= ' . $q->quote($to));
-        $closed = CCardStatuses::closedIds();
-        if ($closed) {
-            $q->addWhere('c.card_status NOT IN (' . implode(',', $closed) . ')');
-        }
+        $q->addQuery($cardColumns . ', c.card_due_date AS due');
+        $limit($q, 'c.card_due_date');
         $q->addOrder('c.card_due_date, c.card_id');
-        $q->setLimit(1000);
+        foreach ($q->loadList() as $row) {
+            $row['kind'] = 'card';
+            $row['date'] = substr((string) $row['due'], 0, 10);
+            $row['order'] = '';
+            $rows[] = $row;
+        }
 
-        return $q->loadList();
+        $q = new w2p_Database_Query();
+        $q->addTable('cards', 'c');
+        $q->innerJoin('card_checklist_items', 'i', 'i.item_card = c.card_id');
+        $q->addQuery($cardColumns . ', i.item_due_date AS due, i.item_id, i.item_text, i.item_version, i.item_rank, i.item_updated');
+        $q->addWhere('i.item_done = 0');
+        $limit($q, 'i.item_due_date');
+        $q->addOrder('i.item_due_date, c.card_id, i.item_rank, i.item_id');
+        foreach ($q->loadList() as $row) {
+            $row['kind'] = 'item';
+            $row['date'] = substr((string) $row['due'], 0, 10);
+            $row['order'] = '1' . $row['item_rank'];
+            $rows[] = $row;
+        }
+
+        usort($rows, function ($a, $b) {
+            return array($a['date'], (int) $a['card_id'], $a['order'], isset($a['item_id']) ? (int) $a['item_id'] : 0)
+                <=> array($b['date'], (int) $b['card_id'], $b['order'], isset($b['item_id']) ? (int) $b['item_id'] : 0);
+        });
+
+        return $rows;
     }
 
     /**
-     * The calendar feed (calendar.php): the user's open cards due in the
-     * next 30 days, and any overdue ones, as all-day items on the due date.
+     * What a calendar shows for one date row: the card's name, and for a
+     * checklist item "Card name: item text". Plain text (not HTML).
+     *
+     * @param array<string, mixed> $row from dueDates()
+     *
+     * @return string
+     */
+    protected static function calendarTitle(array $row)
+    {
+        $name = html_entity_decode((string) $row['card_name'], ENT_QUOTES, 'UTF-8');
+        if ('item' !== $row['kind']) {
+            return $name;
+        }
+
+        return $name . ': ' . (string) $row['item_text'];
+    }
+
+    /**
+     * The calendar feed (calendar.php): every date of the user's open cards
+     * (their own due dates and their open checklist items' dates) in the
+     * next 30 days, and any overdue ones, as all-day items.
      *
      * @param int $userId
      *
@@ -198,21 +258,25 @@ class CCard extends w2p_Core_BaseObject
     public function hook_calendar($userId)
     {
         $items = array();
-        foreach ($this->dueCards($userId, '', date('Y-m-d', strtotime('+30 days'))) as $row) {
-            $due = substr($row['card_due_date'], 0, 10);
+        foreach ($this->dueDates($userId, '', date('Y-m-d', strtotime('+30 days'))) as $row) {
+            $isItem = 'item' === $row['kind'];
+            $project = html_entity_decode((string) $row['project_name'], ENT_QUOTES, 'UTF-8');
+            $key = CCardStore::key($row);
             $items[] = array(
                 'id' => (int) $row['card_id'],
-                'UID' => 'cards_' . (int) $row['card_id'],
-                // The title is just the card's name; the project is in the description.
-                'name' => html_entity_decode((string) $row['card_name'], ENT_QUOTES, 'UTF-8'),
-                'description' => (string) $row['card_description'],
-                'startDate' => $due . ' 00:00:00',
-                'endDate' => $due . ' 23:59:59',
-                'updatedDate' => $row['card_updated'],
-                'sequence' => (int) $row['card_version'],
+                'UID' => 'cards_' . (int) $row['card_id'] . ($isItem ? '_item_' . (int) $row['item_id'] : ''),
+                // The title is the card's name (and the item); the project is in the description.
+                'name' => self::calendarTitle($row),
+                'description' => $isItem
+                    ? 'Checklist item on ' . $key . ' (' . $project . ')'
+                    : (string) $row['card_description'],
+                'startDate' => $row['date'] . ' 00:00:00',
+                'endDate' => $row['date'] . ' 23:59:59',
+                'updatedDate' => $isItem ? $row['item_updated'] : $row['card_updated'],
+                'sequence' => $isItem ? (int) $row['item_version'] : (int) $row['card_version'],
                 'url' => rtrim(W2P_BASE_URL, '/') . '/index.php?m=cards&card=' . (int) $row['card_id'],
                 'project_id' => (int) $row['card_project'],
-                'project_name' => html_entity_decode((string) $row['project_name'], ENT_QUOTES, 'UTF-8'),
+                'project_name' => $project,
             );
         }
 
@@ -220,8 +284,9 @@ class CCard extends w2p_Core_BaseObject
     }
 
     /**
-     * The Calendar module's month, week and day views: the user's open
-     * cards on their due dates (a year either side of today).
+     * The Calendar module's month, week and day views: every date of the
+     * user's open cards, a year either side of today. A card shows on its
+     * own due date and on each open checklist item's date.
      *
      * @param int $userId
      *
@@ -232,11 +297,13 @@ class CCard extends w2p_Core_BaseObject
         $items = array();
         $from = date('Y-m-d', strtotime('-1 year'));
         $to = date('Y-m-d', strtotime('+1 year'));
-        foreach ($this->dueCards($userId, $from, $to) as $row) {
+        foreach ($this->dueDates($userId, $from, $to) as $row) {
             $items[] = array(
-                'startDate' => str_replace('-', '', substr($row['card_due_date'], 0, 10)),
+                'startDate' => str_replace('-', '', $row['date']),
                 'id' => (int) $row['card_id'],
+                'kind' => $row['kind'],
                 'name' => html_entity_decode((string) $row['card_name'], ENT_QUOTES, 'UTF-8'),
+                'item' => 'item' === $row['kind'] ? (string) $row['item_text'] : '',
             );
         }
 
@@ -254,13 +321,21 @@ class CCard extends w2p_Core_BaseObject
      */
     public function getCalendarLink($notUsed, $item)
     {
-        // Just the card's name, as in the calendar feed.
-        $label = $item['name'];
+        $isItem = isset($item['kind']) && 'item' === $item['kind'];
+        if ($isItem) {
+            // The card's name, then the item: "Shed wiring: Order breaker panel".
+            $alt = $this->_AppUI->_('Checklist item due', UI_OUTPUT_RAW) . ': ' . $item['item'] . ' (' . $item['name'] . ')';
+            $text = '<span class="w2p-cards-cal is-item">' . CCardView::e($item['name'] . ': ' . $item['item']) . '</span>';
+        } else {
+            // Just the card's name, as in the calendar feed.
+            $alt = $this->_AppUI->_('Card due', UI_OUTPUT_RAW) . ': ' . $item['name'];
+            $text = '<span class="w2p-cards-cal">' . CCardView::e($item['name']) . '</span>';
+        }
 
         return array(
             'href' => '?m=cards&card=' . (int) $item['id'],
-            'alt' => CCardView::e($this->_AppUI->_('Card due', UI_OUTPUT_RAW) . ': ' . $label),
-            'text' => '<span class="w2p-cards-cal">' . CCardView::e($label) . '</span>',
+            'alt' => CCardView::e($alt),
+            'text' => $text,
         );
     }
 

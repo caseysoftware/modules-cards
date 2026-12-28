@@ -304,3 +304,19 @@
 @media (prefers-reduced-motion: reduce) {
     .w2p-cards-progress > span { transition: none; }
 }
+.w2p-cards-checkcount.is-overdue { color: var(--cards-red); font-weight: 600; }
+.w2p-cards-item-date {
+    flex: 0 0 auto; font: inherit; font-size: 12px; line-height: 18px; padding: 0 6px; border-radius: 9px;
+    border: 1px solid transparent; background: transparent; color: var(--cards-muted); white-space: nowrap; cursor: pointer;
+}
+span.w2p-cards-item-date { cursor: default; }
+button.w2p-cards-item-date:not(.has-date) { opacity: 0; }
+.w2p-cards-item:hover button.w2p-cards-item-date, button.w2p-cards-item-date:focus { opacity: 1; }
+.w2p-cards-item-date.has-date { background: var(--cards-ground); border-color: var(--cards-line); }
+.w2p-cards-item-date.is-overdue { background: var(--cards-red-soft); border-color: var(--cards-red); color: var(--cards-red); }
+.w2p-cards-item-date.is-late { background: var(--cards-amber-soft); border-color: var(--cards-amber); color: var(--cards-amber); }
+.w2p-cards-item.is-done .w2p-cards-item-date.has-date { opacity: .7; }
+.w2p-cards-item-datefield { flex: 0 0 auto; font: inherit; font-size: 12px; padding: 1px 4px; border: 1px solid var(--cards-accent); border-radius: 4px; }
+@media (hover: none) {
+    button.w2p-cards-item-date:not(.has-date) { opacity: 1; }
+}

@@ -524,6 +524,39 @@ def main():
         if shots:
             page.screenshot(path=os.path.join(shots, '9-checklist.png'))
 
+        # Due dates on items: "+ Date" shows a date field; a past date on an
+        # open item is overdue, on the item and on the board card's badge.
+        yesterday = (__import__('datetime').date.today() - __import__('datetime').timedelta(days=1)).isoformat()
+        first_item = page.locator(items).nth(0)
+        first_item.hover()
+        first_item.locator('button.w2p-cards-item-date').click()
+        page.fill('.w2p-cards-drawer input[data-focus="item-date"]', yesterday)
+        page.wait_for_selector('.w2p-cards-drawer .w2p-cards-item-date.is-overdue')
+        server_items = api.call('card', {'card_id': c6})[1]['data']['card']['checklist_items']
+        check(server_items[0]['due'] == yesterday, 'an item gets a due date from its date field')
+        check(page.locator('.w2p-cards-drawer .w2p-cards-item').nth(0).locator('.w2p-cards-item-date').get_attribute('class').find('is-overdue') >= 0,
+              'an open item past its date shows as overdue')
+        check('is-overdue' in badge.get_attribute('class') and '1 overdue' in badge.get_attribute('title'), 'and the board badge says so')
+        page.locator(items).nth(0).locator('button.w2p-cards-item-date').click()
+        page.fill('.w2p-cards-drawer input[data-focus="item-date"]', '')
+        page.wait_for_function("!document.querySelector('.w2p-cards-drawer .w2p-cards-item .w2p-cards-item-date.has-date')")
+        check(api.call('card', {'card_id': c6})[1]['data']['card']['checklist_items'][0]['due'] == '', 'clearing the field removes the date')
+        check(any('cleared the due date of' in a for a in page.locator('.w2p-cards-drawer .w2p-cards-activity-text').all_inner_texts()),
+              'the log reads the date change')
+        # A date after the card's own due date saves, with a warning.
+        today = __import__('datetime').date.today()
+        card_due = (today + __import__('datetime').timedelta(days=3)).isoformat()
+        later = (today + __import__('datetime').timedelta(days=5)).isoformat()
+        b6 = card(api.call('board', {'project_id': PROJECT})[1]['data']['board'], c6)
+        api.call('update', {'card_id': c6, 'version': b6['version'], 'fields': {'due': card_due}})
+        page.locator(items).nth(0).hover()
+        page.locator(items).nth(0).locator('button.w2p-cards-item-date').click()
+        page.fill('.w2p-cards-drawer input[data-focus="item-date"]', later)
+        page.wait_for_selector('.w2p-cards-drawer .w2p-cards-item-date.is-late')
+        late_chip = page.locator('.w2p-cards-drawer .w2p-cards-item-date.is-late')
+        check(api.call('card', {'card_id': c6})[1]['data']['card']['checklist_items'][0]['due'] == later
+              and 'After the card\'s due date' in late_chip.get_attribute('title'), 'a date after the card\'s due date saves, with a warning')
+
         # Closing the card with open items warns, and moves on "Move anyway".
         page.select_option('.w2p-cards-drawer label:has-text("Status") select', str(statuses['Done']))
         page.wait_for_selector('.w2p-cards-dialog:has-text("still open")')

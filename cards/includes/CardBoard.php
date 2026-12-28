@@ -184,6 +184,7 @@ class CCardBoard
                 'subcards_done' => $kidsDone,
                 'checklist' => isset($checklists[$id]) ? $checklists[$id]['total'] : 0,
                 'checklist_done' => isset($checklists[$id]) ? $checklists[$id]['done'] : 0,
+                'checklist_overdue' => isset($checklists[$id]) ? $checklists[$id]['overdue'] : 0,
                 // null: doesn't repeat; true: repeats; false: its repeat is paused
                 'repeats' => array_key_exists($id, $repeating) ? $repeating[$id] : null,
                 // Last activity by a person (UTC), for card aging.

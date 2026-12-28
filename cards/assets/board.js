@@ -233,6 +233,7 @@
         // edited ({ card, id, draft }) and what's typed in the add field.
         this.hideChecked = false;
         this.editingItem = null;
+        this.editingDate = null;
         this.checklistDraft = null;
         this.openCardId = 0;
         this.cardData = null;
@@ -665,9 +666,11 @@
         var hasSubcards = fields.subcards && card.subcards;
         var subcardText = hasSubcards ? '☐ ' + card.subcards_done + '/' + card.subcards : '';
         // The checklist badge: items done of all, green once they all are.
+        // An open item past its date turns it to the overdue color.
         var checklistBadge = (fields.checklist && card.checklist) ? el('span', {
-            className: 'w2p-cards-checkcount' + (card.checklist_done === card.checklist ? ' is-done' : ''),
-            title: card.checklist_done + ' of ' + itemsText(card.checklist) + ' done',
+            className: 'w2p-cards-checkcount' + (card.checklist_overdue ? ' is-overdue' : (card.checklist_done === card.checklist ? ' is-done' : '')),
+            title: card.checklist_done + ' of ' + itemsText(card.checklist) + ' done'
+                + (card.checklist_overdue ? ', ' + card.checklist_overdue + ' overdue' : ''),
             text: '☑ ' + card.checklist_done + '/' + card.checklist
         }) : null;
         if (this.isAll) {
@@ -1088,6 +1091,7 @@
         this.openCardId = 0;
         this.cardData = null;
         this.editingItem = null;
+        this.editingDate = null;
         this.checklistDraft = null;
         if (this.checklistSortable) { this.checklistSortable.destroy(); this.checklistSortable = null; }
         if (this.drawer) {
@@ -1167,6 +1171,7 @@
         this.drawerRendering = true;
         if (this.checklistSortable) { this.checklistSortable.destroy(); this.checklistSortable = null; }
         if (this.editingItem && this.editingItem.card !== card.id) { this.editingItem = null; }
+        if (this.editingDate && this.editingDate.card !== card.id) { this.editingDate = null; }
         if (this.checklistDraft && this.checklistDraft.card !== card.id) { this.checklistDraft = null; }
         drawer.textContent = '';
 
@@ -1601,6 +1606,7 @@
                 }
                 row.appendChild(text);
             }
+            row.appendChild(self.itemDate(card, item, edit));
             if (edit) {
                 row.appendChild(el('button', {
                     type: 'button', className: 'w2p-cards-x', 'aria-label': 'Remove ' + item.text, text: '×',
@@ -1675,6 +1681,62 @@
         }
 
         return parts;
+    };
+
+    /**
+     * A checklist item's due date: a chip with the date (red once an open
+     * item is past it, amber with a hint when it's after the card's own due
+     * date), or a small "+ Date" button. Clicking either shows a date field;
+     * clearing it removes the date.
+     */
+    Board.prototype.itemDate = function (card, item, edit) {
+        var self = this;
+        var picking = this.editingDate && this.editingDate.card === card.id && this.editingDate.id === item.id;
+        if (picking && edit) {
+            var input = el('input', { type: 'date', className: 'w2p-cards-item-datefield', value: item.due, 'aria-label': 'Due date of ' + item.text, 'data-focus': 'item-date' });
+            var done = false;
+            var finish = function (save) {
+                if (done) { return; }
+                done = true;
+                self.editingDate = null;
+                if (save && input.value !== item.due) {
+                    self.change('checklist_update', { item_id: item.id, version: item.version, due: input.value }).catch(function () {});
+                } else {
+                    self.renderDrawer();
+                }
+            };
+            input.addEventListener('change', function () { finish(true); });
+            input.addEventListener('keydown', function (e) {
+                if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+                if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+            });
+            input.addEventListener('blur', function () { if (!self.drawerRendering) { finish(true); } });
+            return input;
+        }
+        if (!item.due && !edit) { return el('span'); }
+        var overdue = !!item.due && !item.done && item.due < isoToday();
+        var afterCard = !!item.due && !!card.due && item.due > card.due;
+        var title = item.due ? 'Due ' + longDate(item.due) : 'Add a due date';
+        if (overdue) { title += ' (overdue)'; }
+        if (afterCard) { title += '. After the card\'s due date (' + shortDate(card.due) + ')'; }
+        var chip = el(edit ? 'button' : 'span', {
+            type: edit ? 'button' : null,
+            className: 'w2p-cards-item-date' + (item.due ? ' has-date' : '') + (overdue ? ' is-overdue' : '') + (afterCard && !overdue ? ' is-late' : ''),
+            title: title,
+            'aria-label': edit ? (item.due ? 'Change the due date of ' + item.text + ': ' + title : 'Add a due date to ' + item.text) : title,
+            'data-focus': edit ? 'item-date-' + item.id : null,
+            text: item.due ? shortDate(item.due) + (afterCard ? ' !' : '') : '+ Date',
+            onClick: edit ? function () {
+                self.editingDate = { card: card.id, id: item.id };
+                self.renderDrawer();
+                var box = self.drawer && self.drawer.querySelector('input[data-focus="item-date"]');
+                if (box) {
+                    box.focus();
+                    try { if (box.showPicker) { box.showPicker(); } } catch (e) { /* not allowed here: the field is enough */ }
+                }
+            } : null
+        });
+        return chip;
     };
 
     /**

@@ -53,6 +53,7 @@ def main():
     sub = mk('Check the site', template, due='2026-11-18')
     added = admin.call('checklist_add', {'card_id': template, 'text': 'Sweep the deck\nLock the gate'})[1]['data']['added']
     admin.call('checklist_check', {'item_id': added[0], 'done': 1})
+    admin.call('checklist_update', {'item_id': added[1], 'due': '2026-11-19'})
     # Every day of the week starting today makes the first copy today (the server's today).
     code, body = save(template, rule='weekly', days=[1, 2, 3, 4, 5, 6, 7], name='{name} – {iso}',
                       status=statuses['To Do'], shift=True, skip_open=False)
@@ -84,6 +85,7 @@ def main():
     items = first['checklist_items']
     check([i['text'] for i in items] == ['Sweep the deck', 'Lock the gate'] and not any(i['done'] for i in items),
           'its checklist is copied, every item unticked')
+    check(items[1]['due'] == '2026-11-19', 'item due dates unmoved on the first date too')
     row = schedule(template)
     tomorrow = (datetime.date.fromisoformat(today) + datetime.timedelta(days=1)).isoformat()
     check(row[0] == tomorrow and int(row[3]) == made[0], 'the next date moves on and the last copy is kept')
@@ -98,6 +100,7 @@ def main():
     later = admin.call('card', {'card_id': made[-1]})[1]['data']['card']
     check(len(made) == 2 and later['due'] == '2026-11-27' and later['subcard_list'][0]['due'] == '2026-11-25',
           'due dates move by the days since the first date (+7)')
+    check(later['checklist_items'][1]['due'] == '2026-11-26', 'and so do checklist item dates (%s)' % later['checklist_items'][1]['due'])
 
     print('== skipping while the last copy is open')
     sql("update card_schedules set schedule_next = '%s', schedule_skip_open = 1 where schedule_card = %d" % (today, template))

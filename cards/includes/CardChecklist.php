@@ -110,11 +110,12 @@ class CCardChecklist
     }
 
     /**
-     * How many items each card has, and how many are done, in one query.
+     * How many items each card has, how many are done and how many open
+     * ones are past their due date (by the server's date), in one query.
      *
      * @param int[] $cardIds
      *
-     * @return array<int, array{total:int, done:int}> card_id => counts (cards without items are left out)
+     * @return array<int, array{total:int, done:int, overdue:int}> card_id => counts (cards without items are left out)
      */
     public static function counts(array $cardIds)
     {
@@ -125,11 +126,12 @@ class CCardChecklist
         }
         $q = new w2p_Database_Query();
         $q->addTable('card_checklist_items');
-        $q->addQuery('item_card, COUNT(*) AS total, SUM(item_done) AS done');
+        $q->addQuery('item_card, COUNT(*) AS total, SUM(item_done) AS done,'
+            . ' SUM(item_done = 0 AND item_due_date IS NOT NULL AND item_due_date < ' . $q->quote(date('Y-m-d')) . ') AS overdue');
         $q->addWhere('item_card IN (' . implode(',', $ids) . ')');
         $q->addGroup('item_card');
         foreach ($q->loadList() as $row) {
-            $result[(int) $row['item_card']] = array('total' => (int) $row['total'], 'done' => (int) $row['done']);
+            $result[(int) $row['item_card']] = array('total' => (int) $row['total'], 'done' => (int) $row['done'], 'overdue' => (int) $row['overdue']);
         }
 
         return $result;
@@ -168,6 +170,26 @@ class CCardChecklist
         return function_exists('mb_strlen') ? mb_strlen($text, 'UTF-8') : strlen($text);
     }
 
+    /**
+     * A due date as given: '' (or null) for none, else YYYY-MM-DD.
+     *
+     * @param mixed $due
+     *
+     * @return string|null|false the date, null for none, false if it isn't a date
+     */
+    protected static function cleanDue($due)
+    {
+        $due = trim((string) $due);
+        if ('' === $due) {
+            return null;
+        }
+        if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $due, $m) && checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+            return $due;
+        }
+
+        return false;
+    }
+
     // ---------------------------------------------------------------- write
 
     /**
@@ -175,14 +197,21 @@ class CCardChecklist
      * Nothing is added if a line is too long or the checklist would pass
      * MAX_ITEMS.
      *
-     * @param int    $cardId
-     * @param string $input
+     * @param int         $cardId
+     * @param string      $input
+     * @param string|null $due    a due date for every new item (YYYY-MM-DD), or none
      *
      * @return int[] the new item ids, empty on failure
      */
-    public function add($cardId, $input)
+    public function add($cardId, $input, $due = null)
     {
         $this->errors = array();
+        $due = self::cleanDue($due);
+        if (false === $due) {
+            $this->fail('due', 'Use a date like 2026-11-30.');
+
+            return array();
+        }
         $texts = self::split($input);
         if (!$texts) {
             $this->fail('checklist', 'Type an item first. Paste several lines to add several items.');
@@ -214,6 +243,9 @@ class CCardChecklist
             $q->addInsert('item_card', (int) $cardId);
             $q->addInsert('item_text', $text);
             $q->addInsert('item_rank', $rank);
+            if (null !== $due) {
+                $q->addInsert('item_due_date', $due);
+            }
             $q->addInsert('item_creator', $this->userId);
             $q->addInsert('item_created', $now);
             $q->addInsert('item_updated', $now);
@@ -225,6 +257,9 @@ class CCardChecklist
             $itemId = (int) $GLOBALS['db']->Insert_ID();
             $ids[] = $itemId;
             CCardActivity::log($cardId, $this->userId, CCardActivity::CHECKLIST_ADDED, 'checklist', '', $text, $itemId);
+            if (null !== $due) {
+                CCardActivity::log($cardId, $this->userId, CCardActivity::CHECKLIST_CHANGED, 'due', $text, $due, $itemId);
+            }
         }
         if (strlen($rank) > self::RANK_REBALANCE_LENGTH) {
             self::rebalance($cardId);
@@ -234,12 +269,12 @@ class CCardChecklist
     }
 
     /**
-     * Changes an item's text. Fails with a "conflict" error when the item
-     * changed since the caller read it ($version).
+     * Changes an item's text or due date. Fails with a "conflict" error
+     * when the item changed since the caller read it ($version).
      *
      * @param int                  $itemId
      * @param int|null             $version null to skip the check
-     * @param array<string, mixed> $fields  text
+     * @param array<string, mixed> $fields  text, due ('' for none)
      *
      * @return bool
      */
@@ -263,6 +298,16 @@ class CCardChecklist
                 $changes['item_text'] = $text;
             }
         }
+        if (array_key_exists('due', $fields)) {
+            $due = self::cleanDue($fields['due']);
+            if (false === $due) {
+                return $this->fail('due', 'Use a date like 2026-11-30.');
+            }
+            $old = $item['item_due_date'] ? substr((string) $item['item_due_date'], 0, 10) : null;
+            if ($due !== $old) {
+                $changes['item_due_date'] = $due;
+            }
+        }
         if (!$changes) {
             return true;
         }
@@ -270,7 +315,11 @@ class CCardChecklist
         $q = new w2p_Database_Query();
         $q->addTable('card_checklist_items');
         foreach ($changes as $column => $value) {
-            $q->addUpdate($column, $value);
+            if (null === $value) {
+                $q->addUpdate($column, 'NULL', false, true);
+            } else {
+                $q->addUpdate($column, $value);
+            }
         }
         $q->addUpdate('item_updated', $q->dbfnNowWithTZ());
         $q->addUpdate('item_version', 'item_version + 1', false, true);
@@ -288,6 +337,12 @@ class CCardChecklist
         $cardId = (int) $item['item_card'];
         if (isset($changes['item_text'])) {
             CCardActivity::log($cardId, $this->userId, CCardActivity::CHECKLIST_CHANGED, 'text', $item['item_text'], $changes['item_text'], (int) $itemId);
+        }
+        if (array_key_exists('item_due_date', $changes)) {
+            // The item's text goes in "old", so the entry still reads once
+            // the item is gone: set "Order panel" due 2027-01-09 / cleared it.
+            $text = isset($changes['item_text']) ? $changes['item_text'] : $item['item_text'];
+            CCardActivity::log($cardId, $this->userId, CCardActivity::CHECKLIST_CHANGED, 'due', $text, (string) $changes['item_due_date'], (int) $itemId);
         }
 
         return true;

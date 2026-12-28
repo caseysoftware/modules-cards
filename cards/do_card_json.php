@@ -456,7 +456,7 @@ switch ($op) {
         $requireRight('edit');
         $card = $visibleCard($int('card_id'));
         $list = new CCardChecklist($AppUI->user_id);
-        $added = $list->add($card['card_id'], isset($in['text']) ? (string) $in['text'] : '');
+        $added = $list->add($card['card_id'], isset($in['text']) ? (string) $in['text'] : '', isset($in['due']) ? (string) $in['due'] : null);
         if (!$added) {
             $checklistFailed($list, (int) $card['card_project']);
         }
@@ -470,6 +470,9 @@ switch ($op) {
         $fields = array();
         if (array_key_exists('text', $in)) {
             $fields['text'] = (string) $in['text'];
+        }
+        if (array_key_exists('due', $in)) {
+            $fields['due'] = null === $in['due'] ? '' : (string) $in['due'];
         }
         if (!$list->update($item['item_id'], array_key_exists('version', $in) ? $int('version') : null, $fields)) {
             $checklistFailed($list, (int) $card['card_project']);

@@ -48,7 +48,8 @@ web2project has always been good at structured plans but weak at fast, visual da
 - **Activity log** (`card_activity`) of every change, kept with the card.
 - **Smart Search** finds cards by name and description, and the **Calendar**
   (month, week and day views, and your calendar feed) shows your open cards
-  on their due dates.
+  on their due dates and on their open checklist items' dates. See
+  [Checklist dates on the calendar](#checklist-dates-on-the-calendar).
 
 Cards are stored on their own; they don't change web2project tasks. See
 modules-cards #1 for how cards relate to tasks.
@@ -199,6 +200,11 @@ owner, status or comments is a subcard.
   **remove** it with ×. Removing is permanent, but the activity log keeps
   the item's text.
 - **Reorder** items by dragging the handle on their left.
+- **Due dates**: point at an item and click **+ Date** (or click its date)
+  to pick one; clear the field to remove it. An open item past its date
+  shows in red, and so does the board card's badge. A date after the card's
+  own due date is allowed, and shows in amber with a "!" and a tooltip
+  saying so.
 - **Hide checked items** hides the completed ones; your browser remembers
   the choice.
 - Item text follows the board's links setting (links, or bold, italic,
@@ -209,11 +215,31 @@ owner, status or comments is a subcard.
 - **Closing a card** (Done, or any closed status) with items still open
   asks first, like closing a card that still waits on another; **Move
   anyway** closes it.
-- Every add, edit, tick, untick and removal is in the card's activity log
+- Every add, edit, date change, tick, untick and removal is in the card's activity log
   and counts as activity for card aging. Reordering isn't logged.
 - Limits: 255 characters per item, 100 items per card. Changing the
   checklist needs the Cards **edit** right; others see it read-only.
 - Copies and repeats bring the checklist along with every item unticked.
+  With **Move due dates with each copy**, item dates move like the card's.
+
+### Checklist dates on the calendar
+
+A card shows on the calendar on its own due date and on the due date of
+each open checklist item: in the month, week and day views and in the
+calendar feed.
+
+- An item's entry reads "Card name: item" (the tooltip says "Checklist item
+  due"); the card's own entry is just its name. Both open the card. On a
+  day with both, the card's entry comes first, then its items in checklist
+  order.
+- Ticked items, items without a date and every date of a closed card drop
+  off. A card doesn't need a due date of its own for its items to show.
+- Like cards, items show on the calendar of the card's owner only.
+- In the feed each item is its own event (`cards_<card>_item_<item>`), so
+  calendar apps pick up a changed name or date.
+- The day view lists module items only on web2project versions whose day
+  view (`modules/events/vw_day_tasks.php`) calls the calendar hooks; the
+  month and week views and the feed always do.
 
 ## Copying cards
 
@@ -388,6 +414,7 @@ W2P_DIR=/path/to/web2project python3 tests/allview_test.py   # after api_test.py
 W2P_DIR=/path/to/web2project python3 tests/move_test.py
 python3 tests/ui_test.py --shots /tmp/shots
 W2P_DIR=/path/to/web2project python3 tests/features_test.py   # links, aging, highlight
+python3 tests/calendar_test.py   # card and checklist dates on every calendar view
 W2P_DIR=/path/to/web2project python3 tests/schedule_run_test.py
 W2P_DIR=/path/to/web2project python3 tests/sweep_test.py   # run last: it moves and deletes demo tasks
 ```
@@ -401,8 +428,7 @@ W2P_DIR=/path/to/web2project python3 tests/sweep_test.py   # run last: it moves 
   (web2project/web2project#529); the JSON helper is module-local until
   web2project/web2project#528.
 - File attachments on cards.
-- Due dates on checklist items, shown on the calendar, and
-  turning a checklist item into a subcard.
+- Turning a checklist item into a subcard.
 - Boards refreshing on their own.
 - Dragging with the keyboard; the drawer's Status menu moves a card without
   a mouse.
@@ -415,9 +441,11 @@ W2P_DIR=/path/to/web2project python3 tests/sweep_test.py   # run last: it moves 
 Copy the new `cards/` folder over the installed one (or `git pull` a
 linked install), then **System Admin → View Modules → upgrade** on Cards.
 
-- 0.6.0 adds the `card_checklist_items` table for checklists. Existing
-  cards start with an empty checklist, and the checklist badge is on for
-  every board until a board turns it off.
+- 0.6.0 adds the `card_checklist_items` table for checklists and their due
+  dates. Existing cards start with an empty checklist, and the checklist
+  badge is on for every board until a board turns it off. The calendar
+  hooks now return one entry per date (a card's own and its items'), so
+  feed events for items have their own UIDs.
 - 0.5.0 adds `cards.card_touched` (last activity, filled in from each
   card's activity log and its subcards') and `cards.card_evergreen`. After
   the upgrade every board shows links in descriptions and comments;
