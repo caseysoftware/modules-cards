@@ -87,6 +87,26 @@ $failed = function (CCardStore $store, $projectId) use ($board, $boardFor) {
     CCardJson::error(400, 'invalid', implode(' ', $errors), $errors);
 };
 
+$checklistFailed = function (CCardChecklist $list, $projectId) use ($board, $boardFor) {
+    $errors = $list->getErrors();
+    if (isset($errors['conflict'])) {
+        CCardJson::error(409, 'conflict', $errors['conflict'], array(), array('board' => $board->board($boardFor($projectId))));
+    }
+    CCardJson::error(400, 'invalid', implode(' ', $errors), $errors);
+};
+
+/**
+ * Loads a checklist item on a card the user may see, or stops with 404.
+ * Returns the item and its card.
+ */
+$visibleItem = function ($itemId) use ($access) {
+    $item = $itemId ? CCardChecklist::load($itemId) : null;
+    if (!$item || !$access->canSeeCard((int) $item['item_card'])) {
+        CCardJson::error(404, 'not_found', 'That checklist item doesn\'t exist or you can\'t see it.');
+    }
+    return array($item, CCardStore::load((int) $item['item_card']));
+};
+
 /**
  * A task link must be a task the user can see, in the card's project.
  */
@@ -428,6 +448,62 @@ switch ($op) {
         $requireRight('edit');
         $card = $visibleCard($int('card_id'));
         $store->removeTag($card['card_id'], $int('tag'));
+        $respond((int) $card['card_project']);
+        break;
+
+    case 'checklist_add':
+        // "text" may hold several lines: one item per line.
+        $requireRight('edit');
+        $card = $visibleCard($int('card_id'));
+        $list = new CCardChecklist($AppUI->user_id);
+        $added = $list->add($card['card_id'], isset($in['text']) ? (string) $in['text'] : '');
+        if (!$added) {
+            $checklistFailed($list, (int) $card['card_project']);
+        }
+        $respond((int) $card['card_project'], array('added' => $added));
+        break;
+
+    case 'checklist_update':
+        $requireRight('edit');
+        list($item, $card) = $visibleItem($int('item_id'));
+        $list = new CCardChecklist($AppUI->user_id);
+        $fields = array();
+        if (array_key_exists('text', $in)) {
+            $fields['text'] = (string) $in['text'];
+        }
+        if (!$list->update($item['item_id'], array_key_exists('version', $in) ? $int('version') : null, $fields)) {
+            $checklistFailed($list, (int) $card['card_project']);
+        }
+        $respond((int) $card['card_project']);
+        break;
+
+    case 'checklist_check':
+        $requireRight('edit');
+        list($item, $card) = $visibleItem($int('item_id'));
+        $list = new CCardChecklist($AppUI->user_id);
+        if (!$list->check($item['item_id'], !empty($in['done']))) {
+            $checklistFailed($list, (int) $card['card_project']);
+        }
+        $respond((int) $card['card_project']);
+        break;
+
+    case 'checklist_move':
+        $requireRight('edit');
+        list($item, $card) = $visibleItem($int('item_id'));
+        $list = new CCardChecklist($AppUI->user_id);
+        if (!$list->move($item['item_id'], $int('before'), $int('after'))) {
+            $checklistFailed($list, (int) $card['card_project']);
+        }
+        $respond((int) $card['card_project']);
+        break;
+
+    case 'checklist_remove':
+        $requireRight('edit');
+        list($item, $card) = $visibleItem($int('item_id'));
+        $list = new CCardChecklist($AppUI->user_id);
+        if (!$list->remove($item['item_id'])) {
+            $checklistFailed($list, (int) $card['card_project']);
+        }
         $respond((int) $card['card_project']);
         break;
 

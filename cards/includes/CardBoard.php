@@ -134,6 +134,7 @@ class CCardBoard
         }
         $tags = CCardTags::forCards($ids);
         $repeating = CCardSchedules::repeating($ids);
+        $checklists = CCardChecklist::counts($ids);
         $waitsOn = $this->waitsOn($ids);
         $closed = CCardStatuses::closedIds();
 
@@ -181,6 +182,8 @@ class CCardBoard
                 'waits_on' => isset($waitsOn[$id]) ? $waitsOn[$id] : array(),
                 'subcards' => count($kids),
                 'subcards_done' => $kidsDone,
+                'checklist' => isset($checklists[$id]) ? $checklists[$id]['total'] : 0,
+                'checklist_done' => isset($checklists[$id]) ? $checklists[$id]['done'] : 0,
                 // null: doesn't repeat; true: repeats; false: its repeat is paused
                 'repeats' => array_key_exists($id, $repeating) ? $repeating[$id] : null,
                 // Last activity by a person (UTC), for card aging.
@@ -373,6 +376,7 @@ class CCardBoard
         $card['hidden_relations'] = count($waitsOnIds) + count($blocksIds)
             - count($card['waits_on_list']) - count($card['blocks_list']);
 
+        $card['checklist_items'] = CCardChecklist::forCard($cardId);
         $card['activity'] = CCardActivity::forCard($cardId);
         // The drawer's task picker: this card's project's tasks, also when
         // it is opened from the all-projects view.

@@ -315,9 +315,112 @@ def main():
     code, body = worker.call('copy', {'card_id': hidden_sub})
     check(code == 404, 'a card the user can\'t see can\'t be copied')
 
+    checklist_checks(admin, worker, statuses, secret)
+
     print()
     print('%d failure(s)' % len(failures) if failures else 'all API checks passed')
     return 1 if failures else 0
+
+
+def checklist_checks(admin, worker, statuses, secret):
+    print('== checklists')
+    code, body = admin.call('create', {'project_id': PROJECT, 'fields': {'name': 'Rough-in inspection', 'status': statuses['To Do']}})
+    cid = body['data']['created']
+    check(card(body['data']['board'], cid)['checklist'] == 0, 'a new card has no checklist items')
+
+    code, body = admin.call('checklist_add', {'card_id': cid, 'text': 'Call the inspector', 'open_card': cid})
+    data = body['data']
+    items = data['card']['checklist_items']
+    check(code == 200 and len(data['added']) == 1 and [i['text'] for i in items] == ['Call the inspector'], 'add one item')
+    check(items[0]['done'] is False and items[0]['due'] == '' and items[0]['version'] == 1, 'a new item is open, with no date')
+
+    # A pasted list: one item per line, bullets and blank lines dropped.
+    code, body = admin.call('checklist_add', {'card_id': cid, 'text': '- Label the panel\n\n* [ ] Photograph the boxes\r\n1. Clear the crawlspace  ', 'open_card': cid})
+    items = body['data']['card']['checklist_items']
+    texts = [i['text'] for i in items]
+    check(code == 200 and texts == ['Call the inspector', 'Label the panel', 'Photograph the boxes', 'Clear the crawlspace'], 'a multi-line paste adds one item per line, in order (%s)' % texts)
+    board_card = card(body['data']['board'], cid)
+    check(board_card['checklist'] == 4 and board_card['checklist_done'] == 0, 'board card counts 0 of 4')
+
+    code, body = admin.call('checklist_add', {'card_id': cid, 'text': '   \n  '})
+    check(code == 400, 'blank text is refused')
+    code, body = admin.call('checklist_add', {'card_id': cid, 'text': 'ok\n' + 'x' * 256})
+    check(code == 400 and len(sql('select item_id from card_checklist_items where item_card = %d' % cid)) == 4, 'a line over 255 characters adds nothing')
+    code, body = admin.call('checklist_add', {'card_id': cid, 'text': '\n'.join('Item %d' % n for n in range(97))})
+    check(code == 400 and 'at most 100' in body['error']['message'], 'past 100 items adds nothing')
+
+    first, second, third, fourth = [i['id'] for i in items]
+    code, body = admin.call('checklist_check', {'item_id': second, 'done': 1, 'open_card': cid})
+    items = body['data']['card']['checklist_items']
+    done = [i for i in items if i['id'] == second][0]
+    check(code == 200 and done['done'] and done['done_by'] > 0 and done['done_date'], 'tick an item: who and when are kept')
+    check(card(body['data']['board'], cid)['checklist_done'] == 1, 'board card counts 1 of 4')
+    admin.call('checklist_check', {'item_id': second, 'done': 1})
+    ticks = sql("select count(*) from card_activity where activity_card = %d and activity_type = 'checklist_checked'" % cid)[0][0]
+    check(ticks == '1', 'ticking a ticked item logs nothing more')
+    code, body = admin.call('checklist_check', {'item_id': second, 'done': 0, 'open_card': cid})
+    undone = [i for i in body['data']['card']['checklist_items'] if i['id'] == second][0]
+    check(code == 200 and not undone['done'] and undone['done_by'] == 0 and undone['done_date'] == '', 'untick an item')
+
+    version = [i for i in items if i['id'] == first][0]['version']
+    code, body = admin.call('checklist_update', {'item_id': first, 'version': version, 'text': 'Call the county inspector', 'open_card': cid})
+    renamed = [i for i in body['data']['card']['checklist_items'] if i['id'] == first][0]
+    check(code == 200 and renamed['text'] == 'Call the county inspector' and renamed['version'] == version + 1, 'rename an item')
+    code, body = admin.call('checklist_update', {'item_id': first, 'version': version, 'text': 'Stale edit'})
+    check(code == 409 and body['error']['code'] == 'conflict', 'a stale rename gives 409')
+    code, body = admin.call('checklist_update', {'item_id': first, 'version': version + 1, 'text': '  '})
+    check(code == 400, 'renaming to blank is refused')
+
+    # Reorder: fourth goes first, then first goes between second and third.
+    code, body = admin.call('checklist_move', {'item_id': fourth, 'before': 0, 'after': first, 'open_card': cid})
+    order = [i['id'] for i in body['data']['card']['checklist_items']]
+    check(code == 200 and order == [fourth, first, second, third], 'move an item to the top (%s)' % order)
+    code, body = admin.call('checklist_move', {'item_id': first, 'before': second, 'after': third, 'open_card': cid})
+    order = [i['id'] for i in body['data']['card']['checklist_items']]
+    check(code == 200 and order == [fourth, second, first, third], 'move an item between two others')
+    other = admin.call('create', {'project_id': PROJECT, 'fields': {'name': 'Other checklist'}})[1]['data']['created']
+    other_item = admin.call('checklist_add', {'card_id': other, 'text': 'Elsewhere'})[1]['data']['added'][0]
+    code, body = admin.call('checklist_move', {'item_id': first, 'before': other_item, 'after': 0})
+    check(code == 400, 'an item can\'t be placed among another card\'s items')
+
+    code, body = admin.call('checklist_remove', {'item_id': third, 'open_card': cid})
+    texts = [i['text'] for i in body['data']['card']['checklist_items']]
+    check(code == 200 and 'Photograph the boxes' not in texts and card(body['data']['board'], cid)['checklist'] == 3, 'remove an item')
+    code, body = admin.call('checklist_remove', {'item_id': 99999999})
+    check(code == 404, 'an unknown item is 404')
+
+    log = sql("select activity_type, activity_field, activity_old, activity_new from card_activity where activity_card = %d and activity_type like 'checklist%%' order by activity_id" % cid)
+    kinds = [row[0] for row in log]
+    check(kinds.count('checklist_added') == 4, 'each added item is logged')
+    check(['checklist_changed', 'text', 'Call the inspector', 'Call the county inspector'] in [r[:4] for r in log], 'a rename logs the old and new text')
+    check(['checklist_checked', 'checklist', '', 'Label the panel'] in log and ['checklist_unchecked', 'checklist', '', 'Label the panel'] in log, 'tick and untick are logged with the item\'s text')
+    check(['checklist_removed', 'checklist', 'Photograph the boxes'] in [r[:3] for r in log], 'a removal keeps the item\'s text in the log')
+    check('checklist_move' not in kinds, 'reordering isn\'t logged')
+    touched = sql('select card_touched >= (select max(activity_date) from card_activity where activity_card = %d) from cards where card_id = %d' % (cid, cid))[0][0]
+    check(touched == '1', 'checklist changes count as activity for card aging')
+
+    # Copies start with every item open, in the same order.
+    admin.call('checklist_check', {'item_id': second, 'done': 1})
+    code, body = admin.call('copy', {'card_id': cid, 'name': 'Rough-in inspection (copy)'})
+    copy_id = body['data']['created']
+    code, body = admin.call('card', {'card_id': copy_id})
+    copied = body['data']['card']['checklist_items']
+    check([i['text'] for i in copied] == ['Clear the crawlspace', 'Label the panel', 'Call the county inspector'], 'a copy keeps the checklist in order')
+    check(not any(i['done'] for i in copied), 'every copied item starts not done')
+
+    # Rights and visibility.
+    secret_item = admin.call('checklist_add', {'card_id': secret, 'text': 'Private step'})[1]['data']['added'][0]
+    code, body = worker.call('checklist_check', {'item_id': secret_item, 'done': 1})
+    check(code == 404, 'an item on a card the user can\'t see is 404')
+    code, body = worker.call('checklist_add', {'card_id': secret, 'text': 'Sneaky'})
+    check(code == 404, 'can\'t add to a card the user can\'t see')
+    code, body = worker.call('checklist_check', {'item_id': first, 'done': 1})
+    check(code in (200, 403), 'worker ticks an item, or is refused without the edit right (%d)' % code)
+
+    # Deleting the card deletes its checklist.
+    admin.call('delete', {'card_id': copy_id})
+    left = sql('select count(*) from card_checklist_items where item_card = %d' % copy_id)[0][0]
+    check(left == '0', 'deleting a card deletes its checklist')
 
 
 if __name__ == '__main__':

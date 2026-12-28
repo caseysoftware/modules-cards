@@ -7,6 +7,7 @@ require_once __DIR__ . '/includes/CardRank.php';
 require_once __DIR__ . '/includes/CardAccess.php';
 require_once __DIR__ . '/includes/CardActivity.php';
 require_once __DIR__ . '/includes/CardTags.php';
+require_once __DIR__ . '/includes/CardChecklist.php';
 require_once __DIR__ . '/includes/CardStatuses.php';
 require_once __DIR__ . '/includes/CardSettings.php';
 require_once __DIR__ . '/includes/CardStore.php';

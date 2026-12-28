@@ -18,10 +18,12 @@ web2project has always been good at structured plans but weak at fast, visual da
   Each board remembers your choice in your browser. The task view's Cards
   tab has the same choice under **Show**.
 - **Card drawer**: name, status, priority, owner, due date, linked task,
-  tags, description, subcards, dependencies, and the card's activity log
+  tags, description, checklist, subcards, dependencies, and the card's activity log
   with comments. Type several tags at once, separated by commas
   ("electrical, rough-in"). Close the drawer with ×, Escape, or a click
   outside it.
+- **Checklists**: a list of items to tick off on each card, with progress
+  on the board. See [Checklists](#checklists).
 - **Subcards and dependencies** between cards of the same project, with loop
   detection.
 - **Copy a card** (the drawer's **Copy card…**): a deep copy of the card,
@@ -182,6 +184,37 @@ new card when their board next loads, partway through its fade. With the
 browser set to reduce motion, the card keeps the color and drops it when
 the time is up.
 
+## Checklists
+
+Each card has one checklist, in the drawer under the description. Items are
+deliberately light: a line of text, done or not. Anything that needs its own
+owner, status or comments is a subcard.
+
+- **Add** an item in **+ Add an item** and press Enter; the field stays
+  ready for the next one. Pasting several lines adds one item per line
+  (bullets like `- `, `* `, `[ ]` and `1.` are dropped).
+- **Tick** an item to complete it; untick it to reopen it. Its tooltip says
+  who completed it and when.
+- **Edit** an item by clicking its text (Enter saves, Escape cancels), and
+  **remove** it with ×. Removing is permanent, but the activity log keeps
+  the item's text.
+- **Reorder** items by dragging the handle on their left.
+- **Hide checked items** hides the completed ones; your browser remembers
+  the choice.
+- Item text follows the board's links setting (links, or bold, italic,
+  code and links with Markdown).
+- The heading and a progress bar show how many items are done, and the
+  board card shows `☑ 2/5` (green once every item is done). Turn the badge
+  off with **Board settings → Show on cards → Checklist progress**.
+- **Closing a card** (Done, or any closed status) with items still open
+  asks first, like closing a card that still waits on another; **Move
+  anyway** closes it.
+- Every add, edit, tick, untick and removal is in the card's activity log
+  and counts as activity for card aging. Reordering isn't logged.
+- Limits: 255 characters per item, 100 items per card. Changing the
+  checklist needs the Cards **edit** right; others see it read-only.
+- Copies and repeats bring the checklist along with every item unticked.
+
 ## Copying cards
 
 **Copy card…** in the drawer copies the card and every subcard under it, in
@@ -189,7 +222,7 @@ the same project. You name the top copy and can give all copies one status
 (say, **To Do** when copying last week's list) or keep each card's status.
 
 - Copied: name, description, priority, owner, due date, linked task, tags,
-  and the tree of subcards. Not copied: comments and the activity log; each
+  the checklist (every item unticked), and the tree of subcards. Not copied: comments and the activity log; each
   copy's log starts with "created this card as a copy of …", and the
   original logs the copy.
 - Dependencies between cards in the copy are recreated between the copies.
@@ -205,8 +238,8 @@ the same project. You name the top copy and can give all copies one status
 ## Repeating cards
 
 A card can repeat: on each date of its schedule, it's copied the same way
-as **Copy card…** (with its subcards, tags and dependencies). Use it for a
-weekly checklist or a monthly report: keep the original as the template,
+as **Copy card…** (with its subcards, tags, dependencies and checklist, every
+item unticked). Use it for a weekly checklist or a monthly report: keep the original as the template,
 for example in a status you hide from the board.
 
 Set it up from the drawer's **Repeat** section:
@@ -350,7 +383,7 @@ client. Run them from the `cards/` folder:
 cd cards
 php tests/rank_test.php
 php tests/schedule_test.php
-python3 tests/api_test.py
+python3 tests/api_test.py   # includes the checklist API
 W2P_DIR=/path/to/web2project python3 tests/allview_test.py   # after api_test.py
 W2P_DIR=/path/to/web2project python3 tests/move_test.py
 python3 tests/ui_test.py --shots /tmp/shots
@@ -368,6 +401,8 @@ W2P_DIR=/path/to/web2project python3 tests/sweep_test.py   # run last: it moves 
   (web2project/web2project#529); the JSON helper is module-local until
   web2project/web2project#528.
 - File attachments on cards.
+- Due dates on checklist items, shown on the calendar, and
+  turning a checklist item into a subcard.
 - Boards refreshing on their own.
 - Dragging with the keyboard; the drawer's Status menu moves a card without
   a mouse.
@@ -380,6 +415,9 @@ W2P_DIR=/path/to/web2project python3 tests/sweep_test.py   # run last: it moves 
 Copy the new `cards/` folder over the installed one (or `git pull` a
 linked install), then **System Admin → View Modules → upgrade** on Cards.
 
+- 0.6.0 adds the `card_checklist_items` table for checklists. Existing
+  cards start with an empty checklist, and the checklist badge is on for
+  every board until a board turns it off.
 - 0.5.0 adds `cards.card_touched` (last activity, filled in from each
   card's activity log and its subcards') and `cards.card_evergreen`. After
   the upgrade every board shows links in descriptions and comments;

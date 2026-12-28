@@ -51,6 +51,8 @@ def main():
     print('== saving a repeat')
     template = mk('Weekly checklist', due='2026-11-20')
     sub = mk('Check the site', template, due='2026-11-18')
+    added = admin.call('checklist_add', {'card_id': template, 'text': 'Sweep the deck\nLock the gate'})[1]['data']['added']
+    admin.call('checklist_check', {'item_id': added[0], 'done': 1})
     # Every day of the week starting today makes the first copy today (the server's today).
     code, body = save(template, rule='weekly', days=[1, 2, 3, 4, 5, 6, 7], name='{name} – {iso}',
                       status=statuses['To Do'], shift=True, skip_open=False)
@@ -79,6 +81,9 @@ def main():
     check(first['status'] == statuses['To Do'] and first['due'] == '2026-11-20', 'it gets the chosen status; due dates unmoved on the first date')
     kids = [c for c in first['subcard_list']]
     check(len(kids) == 1 and kids[0]['name'] == 'Check the site' and kids[0]['due'] == '2026-11-18', 'its subcard is copied too')
+    items = first['checklist_items']
+    check([i['text'] for i in items] == ['Sweep the deck', 'Lock the gate'] and not any(i['done'] for i in items),
+          'its checklist is copied, every item unticked')
     row = schedule(template)
     tomorrow = (datetime.date.fromisoformat(today) + datetime.timedelta(days=1)).isoformat()
     check(row[0] == tomorrow and int(row[3]) == made[0], 'the next date moves on and the last copy is kept')

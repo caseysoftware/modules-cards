@@ -170,6 +170,30 @@
         return box;
     }
 
+    /**
+     * One line of text (a checklist item) as a board shows it: like
+     * richText, but inline, so Markdown keeps to bold, italic, code and
+     * links (no lists or headings).
+     */
+    function inlineText(text, mode) {
+        var md = mode === 'off' ? null : parser();
+        text = String(text || '');
+        if (md && mode === 'markdown') {
+            var span = el('span', { className: 'w2p-cards-rendered is-inline is-markdown' });
+            span.innerHTML = md.renderInline(text);
+            return span;
+        }
+        var line = richText(text, mode);
+        var out = el('span', { className: 'w2p-cards-rendered is-inline is-plain' });
+        while (line.firstChild) { out.appendChild(line.firstChild); }
+        return out;
+    }
+
+    /** "3 checklist items" */
+    function itemsText(n) {
+        return n + (n === 1 ? ' checklist item' : ' checklist items');
+    }
+
     // --------------------------------------------------------------- aging
 
     /** "2026-11-02 05:09:45" (UTC) -> whole days since then, by this browser's clock. */
@@ -205,6 +229,11 @@
         this.hiddenStatuses = {};
         this.statusKey = 'w2p-cards-statuses-' + (this.isAll ? 'all' : options.projectId);
         this.statusMenuOpen = false;
+        // Checklists: hide ticked items (kept per browser), the item being
+        // edited ({ card, id, draft }) and what's typed in the add field.
+        this.hideChecked = false;
+        this.editingItem = null;
+        this.checklistDraft = null;
         this.openCardId = 0;
         this.cardData = null;
         this.sortables = [];
@@ -222,6 +251,7 @@
                 this.group = 'status';
             }
             if (typeof saved.subcards === 'boolean') { this.filters.subcards = saved.subcards; }
+            this.hideChecked = window.localStorage.getItem('w2p-cards-hide-checked') === '1';
             var hidden = JSON.parse(window.localStorage.getItem(this.statusKey) || '[]');
             if (Array.isArray(hidden)) {
                 hidden.forEach(function (id) { this.hiddenStatuses[id] = true; }, this);
@@ -634,6 +664,12 @@
         }
         var hasSubcards = fields.subcards && card.subcards;
         var subcardText = hasSubcards ? '☐ ' + card.subcards_done + '/' + card.subcards : '';
+        // The checklist badge: items done of all, green once they all are.
+        var checklistBadge = (fields.checklist && card.checklist) ? el('span', {
+            className: 'w2p-cards-checkcount' + (card.checklist_done === card.checklist ? ' is-done' : ''),
+            title: card.checklist_done + ' of ' + itemsText(card.checklist) + ' done',
+            text: '☑ ' + card.checklist_done + '/' + card.checklist
+        }) : null;
         if (this.isAll) {
             // All projects: the due date sits right of the title, and the
             // subcard count right of the project pill. No card number.
@@ -642,10 +678,13 @@
                 fields.due && card.due ? el('span', { className: 'w2p-cards-due', title: 'Due ' + card.due, text: shortDate(card.due) }) : null
             ]));
             var showPill = pill && this.group !== 'project';
-            if (showPill || hasSubcards) {
+            if (showPill || hasSubcards || checklistBadge) {
                 parts.push(el('div', { className: 'w2p-cards-projectrow' }, [
                     showPill ? el('span', { className: 'w2p-cards-project', style: projectColors(card.project_color), title: card.project_name, text: card.project_name }) : el('span'),
-                    hasSubcards ? el('span', { className: 'w2p-cards-subcount', title: card.subcards_done + ' of ' + card.subcards + ' subcards done', text: subcardText }) : null
+                    (hasSubcards || checklistBadge) ? el('span', { className: 'w2p-cards-counts' }, [
+                        checklistBadge,
+                        hasSubcards ? el('span', { className: 'w2p-cards-subcount', title: card.subcards_done + ' of ' + card.subcards + ' subcards done', text: subcardText }) : null
+                    ]) : null
                 ]));
             }
         } else {
@@ -668,6 +707,7 @@
         if (fields.priority && card.priority === -1) { meta.appendChild(el('span', { text: '▼ Low' })); }
         if (fields.due && card.due && !this.isAll) { meta.appendChild(el('span', { text: 'Due ' + card.due })); }
         if (hasSubcards && !this.isAll) { meta.appendChild(el('span', { text: subcardText })); }
+        if (checklistBadge && !this.isAll) { meta.appendChild(checklistBadge); }
         if (card.repeats !== null && card.repeats !== undefined) {
             meta.appendChild(el('span', {
                 className: 'w2p-cards-repeats' + (card.repeats ? '' : ' is-paused'),
@@ -766,6 +806,7 @@
                             'Move anyway');
                     });
                 }
+                checks = this.openItemsCheck(card, checks);
                 var open = card.subcards - card.subcards_done;
                 if (open > 0) {
                     checks = checks.then(function (ok) {
@@ -935,7 +976,7 @@
             var wip = el('input', { type: 'number', min: '0', max: '999', value: col.wip ? String(col.wip) : '', placeholder: 'none', 'aria-label': 'WIP limit for ' + s.name });
             return { id: s.id, shown: shown, wip: wip, row: el('tr', {}, [el('td', { text: s.name }), el('td', {}, [wip]), el('td', {}, [shown])]) };
         });
-        var labels = { key: 'Card key', owner: 'Owner', priority: 'Priority', due: 'Due date', tags: 'Tags', subcards: 'Subcard progress', dependencies: 'Dependency badge', task: 'Linked task', project: 'Project name (all-projects view)' };
+        var labels = { key: 'Card key', owner: 'Owner', priority: 'Priority', due: 'Due date', tags: 'Tags', subcards: 'Subcard progress', checklist: 'Checklist progress', dependencies: 'Dependency badge', task: 'Linked task', project: 'Project name (all-projects view)' };
         var fieldBoxes = Object.keys(labels).map(function (key) {
             var box = el('input', { type: 'checkbox', checked: settings.fields[key] });
             return { key: key, box: box, label: el('label', { className: 'w2p-cards-check' }, [box, ' ' + labels[key]]) };
@@ -1046,6 +1087,9 @@
     Board.prototype.closeDrawer = function () {
         this.openCardId = 0;
         this.cardData = null;
+        this.editingItem = null;
+        this.checklistDraft = null;
+        if (this.checklistSortable) { this.checklistSortable.destroy(); this.checklistSortable = null; }
         if (this.drawer) {
             this.drawer.remove();
             this.drawer = null;
@@ -1121,6 +1165,9 @@
             this.descriptionDraft = null;
         }
         this.drawerRendering = true;
+        if (this.checklistSortable) { this.checklistSortable.destroy(); this.checklistSortable = null; }
+        if (this.editingItem && this.editingItem.card !== card.id) { this.editingItem = null; }
+        if (this.checklistDraft && this.checklistDraft.card !== card.id) { this.checklistDraft = null; }
         drawer.textContent = '';
 
         // Header
@@ -1211,6 +1258,12 @@
         // Description: as typed, or shown with links (or Markdown) until
         // clicked, then edited as text.
         drawer.appendChild(this.section('Description', this.descriptionField(card, edit, setField)));
+
+        // Checklist
+        var items = card.checklist_items || [];
+        var doneCount = items.filter(function (item) { return item.done; }).length;
+        drawer.appendChild(this.section(items.length ? 'Checklist (' + doneCount + ' of ' + items.length + ' done)' : 'Checklist',
+            this.checklistField(card, items, doneCount, edit)));
 
         // Parent and subcards
         var related = [];
@@ -1463,6 +1516,164 @@
         if (mode === 'markdown') {
             parts.push(el('p', { className: 'w2p-cards-hint', text: 'Markdown: **bold**, _italic_, - list, [text](https://…). No images or HTML.' }));
         }
+        return parts;
+    };
+
+    /**
+     * The drawer's checklist: a progress bar, the items (tick, click the
+     * text to edit it, × to remove, drag the handle to reorder) and a field
+     * that adds one item per Enter, or one per line of a paste. Ticked items
+     * can be hidden; that choice is kept per browser.
+     */
+    Board.prototype.checklistField = function (card, items, doneCount, edit) {
+        var self = this;
+        var mode = this.linksMode();
+        var parts = [];
+        var editing = this.editingItem && this.editingItem.card === card.id ? this.editingItem : null;
+
+        if (items.length) {
+            var percent = Math.round(100 * doneCount / items.length);
+            parts.push(el('div', {
+                className: 'w2p-cards-progress' + (doneCount === items.length ? ' is-done' : ''),
+                role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(items.length), 'aria-valuenow': String(doneCount),
+                'aria-label': doneCount + ' of ' + itemsText(items.length) + ' done'
+            }, [el('span', { style: 'width: ' + percent + '%' })]));
+        }
+
+        var shown = this.hideChecked ? items.filter(function (item) { return !item.done; }) : items;
+        var list = el('ul', { className: 'w2p-cards-checklist' });
+        shown.forEach(function (item) {
+            var row = el('li', { className: 'w2p-cards-item' + (item.done ? ' is-done' : ''), 'data-item': String(item.id) });
+            if (edit) {
+                row.appendChild(el('span', { className: 'w2p-cards-handle', title: 'Drag to reorder', 'aria-hidden': 'true', text: '⋮⋮' }));
+            }
+            row.appendChild(el('input', {
+                type: 'checkbox', checked: item.done, disabled: !edit,
+                'aria-label': (item.done ? 'Done: ' : 'Not done: ') + item.text, 'data-focus': 'item-check-' + item.id,
+                onChange: function () {
+                    self.change('checklist_check', { item_id: item.id, done: this.checked ? 1 : 0 }).catch(function () {});
+                }
+            }));
+            if (editing && editing.id === item.id) {
+                var input = el('input', { type: 'text', className: 'w2p-cards-item-edit', maxlength: '255', 'aria-label': 'Checklist item', 'data-focus': 'item-edit' });
+                input.value = typeof editing.draft === 'string' ? editing.draft : item.text;
+                var finish = function (save) {
+                    if (!self.editingItem || self.editingItem.id !== item.id) { return; }
+                    self.editingItem = null;
+                    var text = input.value.trim();
+                    if (save && text && text !== item.text) {
+                        self.change('checklist_update', { item_id: item.id, version: item.version, text: text }).catch(function () {});
+                    } else {
+                        self.renderDrawer();
+                    }
+                };
+                input.addEventListener('input', function () { if (self.editingItem) { self.editingItem.draft = input.value; } });
+                input.addEventListener('keydown', function (e) {
+                    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+                    if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+                });
+                input.addEventListener('blur', function () { if (!self.drawerRendering) { finish(true); } });
+                row.appendChild(input);
+            } else {
+                var text = inlineText(item.text, mode);
+                text.classList.add('w2p-cards-item-text');
+                if (item.done && item.done_by_name) {
+                    text.setAttribute('title', 'Done by ' + item.done_by_name + (item.done_date ? ', ' + longDate(item.done_date.substr(0, 10)) : ''));
+                }
+                if (edit) {
+                    text.setAttribute('tabindex', '0');
+                    text.setAttribute('role', 'button');
+                    text.setAttribute('aria-label', 'Edit ' + item.text);
+                    text.setAttribute('data-focus', 'item-text-' + item.id);
+                    var start = function () {
+                        self.editingItem = { card: card.id, id: item.id, draft: item.text };
+                        self.renderDrawer();
+                        var box = self.drawer && self.drawer.querySelector('input[data-focus="item-edit"]');
+                        if (box) { box.focus(); box.setSelectionRange(box.value.length, box.value.length); }
+                    };
+                    text.addEventListener('click', function (e) {
+                        if (e.target.closest && e.target.closest('a')) { return; }
+                        start();
+                    });
+                    text.addEventListener('keydown', function (e) {
+                        if (e.key === 'Enter' && e.target === text) { e.preventDefault(); start(); }
+                    });
+                }
+                row.appendChild(text);
+            }
+            if (edit) {
+                row.appendChild(el('button', {
+                    type: 'button', className: 'w2p-cards-x', 'aria-label': 'Remove ' + item.text, text: '×',
+                    onClick: function () { self.change('checklist_remove', { item_id: item.id }).catch(function () {}); }
+                }));
+            }
+            list.appendChild(row);
+        });
+        if (shown.length) {
+            parts.push(list);
+        }
+        if (items.length && !shown.length) {
+            parts.push(el('p', { className: 'w2p-cards-muted', text: 'Every item is done.' }));
+        }
+
+        if (doneCount) {
+            parts.push(el('button', {
+                type: 'button', className: 'w2p-cards-link w2p-cards-hide-checked',
+                text: this.hideChecked ? 'Show checked items (' + doneCount + ')' : 'Hide checked items',
+                onClick: function () {
+                    self.hideChecked = !self.hideChecked;
+                    try { window.localStorage.setItem('w2p-cards-hide-checked', self.hideChecked ? '1' : '0'); } catch (e) { /* ignore */ }
+                    self.renderDrawer();
+                }
+            }));
+        }
+
+        if (edit) {
+            var add = el('input', {
+                type: 'text', className: 'w2p-cards-item-add', placeholder: '+ Add an item', maxlength: '255',
+                'aria-label': 'Add a checklist item. Paste several lines to add several items.', 'data-focus': 'checklist-add'
+            });
+            add.value = this.checklistDraft && this.checklistDraft.card === card.id ? this.checklistDraft.text : '';
+            var send = function (text) {
+                self.checklistDraft = null;
+                self.change('checklist_add', { card_id: card.id, text: text }).catch(function () {
+                    self.checklistDraft = { card: card.id, text: text.split(/\r\n|\r|\n/).join(' ') };
+                });
+            };
+            add.addEventListener('input', function () { self.checklistDraft = { card: card.id, text: add.value }; });
+            add.addEventListener('keydown', function (e) {
+                if (e.key === 'Enter' && add.value.trim()) { e.preventDefault(); send(add.value); }
+            });
+            // A text field drops line breaks on paste, so several lines are
+            // sent as they are: one item per line.
+            add.addEventListener('paste', function (e) {
+                var pasted = e.clipboardData && e.clipboardData.getData('text');
+                if (pasted && /[\r\n]/.test(pasted.trim())) {
+                    e.preventDefault();
+                    var start = add.value.substring(0, add.selectionStart || 0);
+                    var end = add.value.substring(add.selectionEnd || 0);
+                    send(start + pasted + end);
+                }
+            });
+            parts.push(add);
+        }
+
+        if (edit && shown.length > 1 && window.Sortable) {
+            this.checklistSortable = window.Sortable.create(list, {
+                handle: '.w2p-cards-handle',
+                animation: 120,
+                onEnd: function (evt) {
+                    if (evt.oldIndex === evt.newIndex) { return; }
+                    var id = function (node) { return node ? parseInt(node.getAttribute('data-item'), 10) : 0; };
+                    self.change('checklist_move', {
+                        item_id: id(evt.item),
+                        before: id(evt.item.previousElementSibling),
+                        after: id(evt.item.nextElementSibling)
+                    }).catch(function () {});
+                }
+            });
+        }
+
         return parts;
     };
 
@@ -1730,6 +1941,7 @@
                         'Still waiting on ' + waitingOn(boardCard.waits_on) + '.', 'Move anyway');
                 });
             }
+            checks = this.openItemsCheck(boardCard, checks);
             var open = boardCard.subcards - boardCard.subcards_done;
             if (open > 0) {
                 checks = checks.then(function (ok) {
@@ -1746,6 +1958,20 @@
             } else {
                 self.renderDrawer();
             }
+        });
+    };
+
+    /**
+     * Closing a card with checklist items still open: a warning, and the
+     * move goes ahead if the person says so.
+     */
+    Board.prototype.openItemsCheck = function (card, checks) {
+        var self = this;
+        var open = (card.checklist || 0) - (card.checklist_done || 0);
+        if (open <= 0) { return checks; }
+        return checks.then(function (ok) {
+            return ok && self.confirmDialog(card.key + ' ' + card.name,
+                itemsText(open).replace(/^1 checklist item$/, 'One checklist item') + (open === 1 ? ' is' : ' are') + ' still open.', 'Move anyway');
         });
     };
 
@@ -1796,6 +2022,15 @@
             case 'tag_added': return 'added tag ' + q(a['new']);
             case 'tag_removed': return 'removed tag ' + q(a.old);
             case 'copied': return a.field === 'to' ? 'copied this card as ' + a['new'] : 'created this card as a copy of ' + a['new'];
+            case 'checklist_added': return 'added ' + q(a['new']) + ' to the checklist';
+            case 'checklist_changed':
+                if (a.field === 'due') {
+                    return a['new'] ? 'set ' + q(a.old) + ' due ' + shortDate(a['new']) : 'cleared the due date of ' + q(a.old);
+                }
+                return 'changed checklist item ' + q(a.old) + ' to ' + q(a['new']);
+            case 'checklist_checked': return 'completed ' + q(a['new']);
+            case 'checklist_unchecked': return 'marked ' + q(a['new']) + ' not done';
+            case 'checklist_removed': return 'removed ' + q(a.old) + ' from the checklist';
             default: return a['new'];
         }
     };

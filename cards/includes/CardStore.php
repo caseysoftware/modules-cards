@@ -538,6 +538,7 @@ class CCardStore
         }
 
         CCardTags::deleteFor($ids);
+        CCardChecklist::deleteFor($ids);
         CCardActivity::deleteFor($ids);
         CCardSchedules::deleteFor($ids);
         $q = new w2p_Database_Query();
@@ -559,9 +560,10 @@ class CCardStore
      *
      * - The copy of the card sits next to the original (same parent), right
      *   after it in the project's order; the subcard copies follow it.
-     * - Name, description, priority, owner, due date, linked task and tags
-     *   are copied. Every copy gets $status (null: each keeps its original's).
-     *   Comments and activity are not copied.
+     * - Name, description, priority, owner, due date, linked task, tags and
+     *   the checklist (every item not done) are copied. Every copy gets
+     *   $status (null: each keeps its original's). Comments and activity
+     *   are not copied.
      * - A dependency between two copied cards is recreated between their
      *   copies. A dependency on a card outside the copy is kept: the copy
      *   waits on the same card. Cards outside that wait on an original are
@@ -690,6 +692,8 @@ class CCardStore
             foreach (isset($tags[$id]) ? $tags[$id] : array() as $tagId) {
                 CCardTags::attach($newId, $tagId);
             }
+            // The checklist comes along, every item not done yet.
+            CCardChecklist::copyFor($id, $newId, $shiftDays);
             CCardActivity::log($newId, $this->userId, CCardActivity::COPIED, 'from', '', self::label($row), $id);
             if (!empty($tags[$id])) {
                 $names = array_intersect_key($tagNames, array_flip($tags[$id]));

@@ -18,7 +18,7 @@ class CCardSettings
     /** Fields a card can show on the board, and their built-in defaults. */
     const FIELDS = array(
         'key' => true, 'owner' => true, 'priority' => true, 'due' => true,
-        'tags' => true, 'subcards' => true, 'dependencies' => true, 'task' => true,
+        'tags' => true, 'subcards' => true, 'checklist' => true, 'dependencies' => true, 'task' => true,
         'project' => true,
     );
 

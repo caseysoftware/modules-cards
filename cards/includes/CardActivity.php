@@ -21,6 +21,11 @@ class CCardActivity
     const TAG_ADDED = 'tag_added';
     const TAG_REMOVED = 'tag_removed';
     const COPIED = 'copied';
+    const CHECKLIST_ADDED = 'checklist_added';
+    const CHECKLIST_CHANGED = 'checklist_changed';
+    const CHECKLIST_CHECKED = 'checklist_checked';
+    const CHECKLIST_UNCHECKED = 'checklist_unchecked';
+    const CHECKLIST_REMOVED = 'checklist_removed';
     const SYSTEM = 'system';
 
     /**

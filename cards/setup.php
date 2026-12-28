@@ -5,7 +5,7 @@ if (!defined('W2P_BASE_DIR')) {
 
 $config = array();
 $config['mod_name'] = 'Cards';
-$config['mod_version'] = '0.5.0';
+$config['mod_version'] = '0.6.0';
 $config['mod_directory'] = 'cards';
 $config['mod_setup_class'] = 'CSetupCards';
 $config['mod_type'] = 'user';
@@ -41,7 +41,7 @@ class CSetupCards extends w2p_System_Setup
      * @var string[]
      */
     protected $tables = array(
-        'card_schedules', 'card_tag_links', 'card_tags', 'card_activity', 'card_dependencies',
+        'card_checklist_items', 'card_schedules', 'card_tag_links', 'card_tags', 'card_activity', 'card_dependencies',
         'card_settings', 'cards', 'card_statuses',
     );
 
@@ -68,6 +68,28 @@ class CSetupCards extends w2p_System_Setup
                 PRIMARY KEY (schedule_id),
                 UNIQUE KEY idx_schedule_card (schedule_card),
                 KEY idx_schedule_due (schedule_active, schedule_next)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8';
+
+    /**
+     * Checklist items (0.6.0): one checklist per card, in rank order. The
+     * due date is optional; the calendar shows open items on it.
+     */
+    const CHECKLIST_TABLE = '(
+                item_id int(11) NOT NULL AUTO_INCREMENT,
+                item_card int(11) NOT NULL,
+                item_text varchar(255) NOT NULL,
+                item_done tinyint(1) NOT NULL DEFAULT 0,
+                item_done_by int(11) NOT NULL DEFAULT 0,
+                item_done_date datetime DEFAULT NULL,
+                item_due_date date DEFAULT NULL,
+                item_rank varchar(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                item_creator int(11) NOT NULL DEFAULT 0,
+                item_created datetime NOT NULL,
+                item_updated datetime NOT NULL,
+                item_version int(11) NOT NULL DEFAULT 1,
+                PRIMARY KEY (item_id),
+                KEY idx_item_card (item_card, item_rank),
+                KEY idx_item_due (item_due_date, item_done)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8';
 
     public function install()
@@ -149,6 +171,7 @@ class CSetupCards extends w2p_System_Setup
                 PRIMARY KEY (settings_project)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8',
             'card_schedules' => self::SCHEDULES_TABLE,
+            'card_checklist_items' => self::CHECKLIST_TABLE,
         );
 
         foreach ($definitions as $table => $definition) {
@@ -218,6 +241,16 @@ class CSetupCards extends w2p_System_Setup
                 return false;
             }
             $this->backfillTouched();
+        }
+        if (version_compare($old_version, '0.6.0', '<')) {
+            // 0.6.0 adds checklists.
+            $q = $this->_getQuery();
+            $q->createTable('card_checklist_items');
+            $q->createDefinition(self::CHECKLIST_TABLE);
+            if (!$q->exec()) {
+                $this->_errors['card_checklist_items'] = 'Could not create table card_checklist_items';
+                return false;
+            }
         }
 
         return true;

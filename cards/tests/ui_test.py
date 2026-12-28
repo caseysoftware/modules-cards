@@ -69,6 +69,7 @@ def main():
     c3 = create('Frame interior walls', 'In Progress', priority=1, task=tasks[5]['id'])
     c4 = create('Moisture test on slab', 'Review', task=tasks[4]['id'])
     c5 = create('Pour footings', 'Done', task=tasks[3]['id'])
+    c6 = create('Install blocking', 'In Progress')
     evil = create('<img src=x onerror="window.__xss=1">Evil', 'Backlog')
     api.call('create', {'project_id': PROJECT, 'parent': c3, 'fields': {'name': 'Mark stud layout', 'status': statuses['In Progress']}})
     api.call('dependency_add', {'card_id': c2, 'requires': c4})
@@ -447,6 +448,90 @@ def main():
         page.click('.w2p-cards-toolbar button:has-text("Default settings")')
         check(page.locator('.w2p-cards-dialog h3').inner_text() == 'Default board settings', 'administrators edit the default settings here')
         page.click('.w2p-cards-dialog button:has-text("Cancel")')
+
+        print('== checklist')
+        page.goto(BASE + '/index.php?m=cards&project_id=%d' % PROJECT)
+        page.wait_for_selector('.w2p-cards-column')
+        page.evaluate("window.localStorage.removeItem('w2p-cards-hide-checked')")
+        page.click('.w2p-cards-card[data-id="%d"]' % c6)
+        page.wait_for_selector('.w2p-cards-drawer h3:has-text("Checklist")')
+        add = '.w2p-cards-drawer input[data-focus="checklist-add"]'
+        items = '.w2p-cards-drawer .w2p-cards-item'
+        page.fill(add, 'Snap chalk lines')
+        page.keyboard.press('Enter')
+        page.wait_for_selector(items)
+        check(page.locator(items).count() == 1, 'Enter adds an item')
+        check(page.evaluate('document.activeElement && document.activeElement.dataset.focus') == 'checklist-add'
+              and page.input_value(add) == '', 'the add field is empty and keeps focus, for the next item')
+        # A paste of several lines adds one item per line.
+        page.evaluate("""(sel) => {
+            const input = document.querySelector(sel);
+            const data = new DataTransfer();
+            data.setData('text/plain', 'Set bottom plates\\nRaise the walls\\n\\nBrace the corners');
+            input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+        }""", add)
+        page.wait_for_function("document.querySelectorAll('.w2p-cards-drawer .w2p-cards-item').length === 4")
+        texts = page.locator(items + ' .w2p-cards-item-text').all_inner_texts()
+        check(texts == ['Snap chalk lines', 'Set bottom plates', 'Raise the walls', 'Brace the corners'], 'pasting several lines adds one item per line (%s)' % texts)
+        check(page.locator('.w2p-cards-drawer h3:has-text("Checklist (0 of 4 done)")').count() == 1, 'the heading counts the items')
+        badge = page.locator('.w2p-cards-card[data-id="%d"] .w2p-cards-checkcount' % c6)
+        check(badge.inner_text() == '☑ 0/4', 'the board card shows a checklist badge (%s)' % badge.inner_text())
+
+        page.locator(items).nth(1).locator('input[type=checkbox]').check()
+        page.wait_for_selector('.w2p-cards-drawer h3:has-text("Checklist (1 of 4 done)")')
+        check(page.locator(items).nth(1).get_attribute('class').find('is-done') >= 0, 'ticking an item marks it done')
+        check(badge.inner_text() == '☑ 1/4', 'and the badge counts it')
+        check(page.locator('.w2p-cards-drawer .w2p-cards-progress').get_attribute('aria-valuenow') == '1', 'the progress bar follows')
+
+        # Edit an item's text in place.
+        page.locator(items).nth(0).locator('.w2p-cards-item-text').click()
+        page.fill('.w2p-cards-drawer input[data-focus="item-edit"]', 'Snap chalk lines on the slab')
+        page.keyboard.press('Enter')
+        page.wait_for_selector(items + ' .w2p-cards-item-text:has-text("Snap chalk lines on the slab")')
+        check(True, 'clicking an item\'s text edits it; Enter saves')
+        page.locator(items).nth(0).locator('.w2p-cards-item-text').click()
+        page.fill('.w2p-cards-drawer input[data-focus="item-edit"]', 'Never mind')
+        page.keyboard.press('Escape')
+        page.wait_for_timeout(300)
+        check(page.locator('.w2p-cards-drawer').count() == 1 and page.locator(items).nth(0).inner_text().find('Snap chalk lines on the slab') >= 0,
+              'Escape cancels the edit and keeps the drawer open')
+
+        # Hide checked items, kept per browser.
+        page.click('.w2p-cards-drawer button:has-text("Hide checked items")')
+        check(page.locator(items).count() == 3, 'hide checked items')
+        page.click('.w2p-cards-drawer button:has-text("Show checked items (1)")')
+        check(page.locator(items).count() == 4, 'and show them again')
+
+        # Reorder with the handle: the last item to the top.
+        handle = page.locator(items).nth(3).locator('.w2p-cards-handle')
+        drag(page, handle, page.locator(items).nth(0))
+        page.wait_for_function("document.querySelector('.w2p-cards-drawer .w2p-cards-item .w2p-cards-item-text').textContent === 'Brace the corners'")
+        server = [i['text'] for i in api.call('card', {'card_id': c6})[1]['data']['card']['checklist_items']]
+        check(server[0] == 'Brace the corners', 'dragging the handle reorders the items on the server (%s)' % server)
+
+        page.locator(items).filter(has_text='Raise the walls').locator('.w2p-cards-x').click()
+        page.wait_for_function("document.querySelectorAll('.w2p-cards-drawer .w2p-cards-item').length === 3")
+        check(True, '× removes an item')
+        activity = page.locator('.w2p-cards-drawer .w2p-cards-activity-text').all_inner_texts()
+        check(any('removed "Raise the walls" from the checklist' in a for a in activity)
+              and any('completed "Set bottom plates"' in a for a in activity)
+              and any('added "Brace the corners" to the checklist' in a for a in activity), 'the activity log reads each change')
+        evil_item = '<b onmouseover="window.__xss=2">bold</b>'
+        page.fill(add, evil_item)
+        page.keyboard.press('Enter')
+        page.wait_for_selector(items + ' .w2p-cards-item-text:has-text("onmouseover")')
+        check(page.locator('.w2p-cards-drawer .w2p-cards-item-text b').count() == 0, 'item text is shown as text, not markup')
+        if shots:
+            page.screenshot(path=os.path.join(shots, '9-checklist.png'))
+
+        # Closing the card with open items warns, and moves on "Move anyway".
+        page.select_option('.w2p-cards-drawer label:has-text("Status") select', str(statuses['Done']))
+        page.wait_for_selector('.w2p-cards-dialog:has-text("still open")')
+        check('3 checklist items are still open.' in page.locator('.w2p-cards-dialog').inner_text(), 'closing a card with open items warns')
+        page.click('.w2p-cards-dialog button:has-text("Move anyway")')
+        page.wait_for_timeout(800)
+        check(card(api.call('board', {'project_id': PROJECT})[1]['data']['board'], c6)['status'] == statuses['Done'], 'and the move goes through')
+        page.keyboard.press('Escape')
 
         print('== calendar')
         today = __import__('datetime').date.today().isoformat()
